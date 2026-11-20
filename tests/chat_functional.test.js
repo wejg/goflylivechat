@@ -5,7 +5,8 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 function chat(kind = 'visitor', options = {}) {
-    const requests = [], errors = [], revoked = [];
+    const requests = [], errors = [], revoked = [], timers = new Map();
+    let nextTimer = 0;
     const html = fs.readFileSync(path.join(__dirname, `../static/templates/${kind === 'agent' ? 'chat_main' : 'chat_page'}.html`), 'utf8');
     const script = html.match(kind === 'agent' ? /<script>\s*(var app=new Vue[\s\S]*?)<\/script>/ : /<script>\s*(new Vue\([\s\S]*?)<\/script>/)[1];
     function jquery() { return { append() {}, scrollTop() {}, 0: { scrollHeight: 0 } }; }
@@ -14,15 +15,26 @@ function chat(kind = 'visitor', options = {}) {
     jquery.get = (url, success) => requests.push({ url, success });
     const context = vm.createContext({
         ChatWindow: require('../static/js/chat-window.js'),
-        Vue: function(config) { return Object.assign({}, config.data, config.methods); },
+        FAQ_QUESTIONS: [
+            {id: 'connection_failed', question: '连接不上怎么办？'},
+            {id: 'connection_slow', question: '连接速度慢怎么办？'},
+        ],
+        Vue: function(config) {
+            const app = Object.assign({}, config.data, config.methods);
+            for (const [key, get] of Object.entries(config.computed || {})) {
+                if (typeof get === 'function') Object.defineProperty(app, key, {get: get.bind(app)});
+            }
+            return app;
+        },
         getWsBaseUrl: () => 'ws://localhost',
         localStorage: { getItem: () => 'test-token' },
         replaceContent: value => value,
         formatDate: vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/js/functions.js'), 'utf8') + '; formatDate', { document: {} }),
         getQuery: () => '',
         b64ToUtf8: value => Buffer.from(value, 'base64').toString('utf8'),
-        window: { location: { origin: 'http://localhost' }, parent: { postMessage() {} }, matchMedia: () => ({matches:!options.touch}) },
+        window: { location: { origin: 'http://localhost' }, dispatchEvent() {}, parent: { postMessage() {} }, matchMedia: () => ({matches:!options.touch}) },
         document: { hidden: false },
+        CustomEvent: class {},
         KEFU_ID: options.kefu || 'qa-agent',
         APP_CHAT_ENABLED: !!options.app,
         ReconnectingWebSocket: class { close() {} },
@@ -32,7 +44,8 @@ function chat(kind = 'visitor', options = {}) {
         XMLHttpRequest: class { constructor(){this.upload={addEventListener(){}};} },
         INITIAL_VISITOR_ID: options.initialId || '',
         INITIAL_VISITOR_NAME: '', INITIAL_VISITOR_AVATAR: '', REFER: 'VM regression',
-        clearInterval() {}, console: { log() {} }, notify() {}, flashTitle() {}, $: jquery,
+        clearInterval() {}, setTimeout(fn) { timers.set(++nextTimer,fn); return nextTimer; },
+        clearTimeout(id) { timers.delete(id); }, console: { log() {} }, notify() {}, flashTitle() {}, $: jquery,
     });
     const result = vm.runInContext(script, context);
     const app = kind === 'agent' ? context.app : result;
@@ -41,7 +54,7 @@ function chat(kind = 'visitor', options = {}) {
         $set: (object, key, value) => { object[key] = value; },
         $message: value => errors.push(value),
         $nextTick:callback=>callback(),
-        $refs:{composer:{focus(){},style:{},scrollHeight:42}},
+        $refs:{composer:{focus(){},blur(){},style:{},scrollHeight:42}},
         scrollBottom() {}, sendSound() {}, alertSound() {}, initConn() {}, setCache() {},
         getCache: () => options.cache || null,
         socket: { send() {}, close() {} },
@@ -50,6 +63,7 @@ function chat(kind = 'visitor', options = {}) {
     app.visitor = { visitor_id: 'a', to_id: 'qa-agent', token: 'visitor-token', name: 'Guest' };
     return {
         app, requests, errors, revoked,
+        runTimers() { for (const [id, callback] of timers) { timers.delete(id); callback(); } },
         connect() { initConn.call(app); },
         history() { return requests.findLast(request => request.url === '/2/messagesPages'); },
         receive(id, content = `message ${id}`, time = '2026-10-21T12:00:00Z') {
@@ -800,4 +814,133 @@ test('a send acknowledgement cannot advance the reload cursor past a deferred in
     history(c.history(),[501,502]);
     assert.deepEqual(ids(c.app),[496,497,498,499,500,501,502]);
     assert.equal(c.app.hasNewer,false);
+});
+
+test('App manually sent text is saved when the agent is offline and appears on re-entry', () => {
+    const c = chat('visitor', {app: true});
+    c.app.sendDisabled = false;
+    c.app.showKfonline = false;
+    c.app.serviceOpen = false;
+    c.app.messageContent = '  请帮我查看这个问题  ';
+    c.app.chatToUser();
+    assert.equal(c.requests.length, 1);
+    const request = c.requests[0];
+    assert.equal(request.url, '/2/message');
+    assert.equal(request.data.content, '请帮我查看这个问题');
+    assert.equal(request.data.faq_id, undefined);
+    assert.equal(c.app.messageSaved, false);
+    finish(request, {code: 200, result: {message_id: 20}});
+    assert.equal(c.app.composerStatus, '消息已保存');
+    assert.equal(c.app.messageContent, '');
+
+    const reopened = chat('visitor', {app: true});
+    reopened.app.getHistoryMessage();
+    finish(reopened.history(), {code: 200, result: {list: [
+        {...message(20), mes_type: 'visitor', content: request.data.content},
+    ]}});
+    assert.equal(reopened.app.timeline[0].content, '请帮我查看这个问题');
+    assert.equal(reopened.app.timeline[0].is_kefu, false);
+    assert.equal(reopened.app.timeline.length, 1);
+});
+
+test('App temporary network loss leaves a failed message retryable with the same key', () => {
+    const c = chat('visitor', {app: true});
+    c.app.OnClose();
+    fail(c.requests[0]);
+    assert.equal(c.app.sessionFailed, false);
+    c.app.sendDisabled = false;
+    c.app.messageContent = '断网时发送';
+    c.app.chatToUser();
+    const send = c.requests.findLast(request => request.url === '/2/message');
+    fail(send);
+    assert.equal(c.app.messageSaved, false);
+    assert.equal(send.data.faq_id, undefined);
+    assert.equal(c.app.msgList[0].failed, true);
+    c.app.retryMessage(c.app.msgList[0]);
+    const retry = c.requests.findLast(request => request.url === '/2/message');
+    assert.equal(retry.data.client_message_id, send.data.client_message_id);
+    finish(retry, {code: 200, result: {message_id: 21}});
+    assert.equal(c.app.messageSaved, true);
+});
+
+test('App FAQ click sends one real question, shows a waiting state and renders the saved reply', () => {
+    const c = chat('visitor', {app: true});
+    c.app.sendDisabled = false;
+    c.app.messageContent = '连接不上怎么办？';
+    assert.equal(c.app.timeline.length, 0);
+    assert.equal(c.app.faqExpanded, true);
+    c.app.askFaq('connection_failed');
+    c.app.askFaq('connection_failed');
+    assert.equal(c.requests.length, 1);
+    const request = c.requests[0];
+    assert.equal(request.url, '/2/message');
+    assert.equal(request.data.faq_id, 'connection_failed');
+    assert.equal(c.app.timeline[0].rawContent, '连接不上怎么办？');
+    const reply = {message_id: 22, content:'检查网络是否正常。', time:'2026-10-21T12:00:01Z', auto_reply_type:'faq'};
+    finish(request, {code:200, result:{message_id:21, auto_reply:reply}});
+    assert.deepEqual(ids(c.app), [21]);
+    assert.equal(c.app.faqReplyPending, true);
+    assert.equal(c.app.messageContent, '连接不上怎么办？');
+    c.runTimers();
+    assert.deepEqual(ids(c.app), [21, 22]);
+    assert.equal(c.app.faqReplyPending, false);
+    assert.equal(c.app.msgList[1].auto_reply_type, 'faq');
+    assert.equal(c.app.msgList[1].is_kefu, true);
+    assert.equal(c.app.chatTitle, '正在连接...');
+    c.app.OnMessage({data: JSON.stringify({type:'message',data:reply})});
+    assert.deepEqual(ids(c.app), [21, 22]);
+});
+
+test('App FAQ readiness follows authenticated session even if optional history fails', () => {
+    const c = chat('visitor', {app: true});
+    c.app.getAppSession();
+    assert.equal(c.app.historyReady, false);
+    finish(c.requests[0], {code: 200, result: {visitor_id: 'a', to_id: 'qa-agent'}});
+    assert.equal(c.app.historyReady, true);
+    fail(c.history());
+    assert.equal(c.app.loadFailed, false);
+    assert.equal(c.app.showLoadMore, true);
+    c.app.msgList = [{id: 1, auto_reply_type: 'offline'}, {id: 2, auto_reply_type: 'keyword'}, {id: 3}];
+    assert.deepEqual(Array.from(c.app.visibleMessages, item => item.id), [2, 3]);
+});
+
+test('App FAQ retry uses the original question and idempotency key', () => {
+    const c = chat('visitor', {app: true});
+    c.app.sendDisabled = false;
+    c.app.askFaq('missing');
+    assert.equal(c.requests.length, 0);
+    c.app.askFaq('connection_failed');
+    const first = c.requests[0];
+    fail(first);
+    assert.equal(c.app.faqReplyPending, false);
+    assert.equal(c.app.msgList[0].failed, true);
+    c.app.askFaq('connection_failed');
+    assert.equal(c.requests[1].data.client_message_id,first.data.client_message_id);
+    assert.equal(c.requests[1].data.faq_id,first.data.faq_id);
+    assert.equal(c.app.msgList.length, 1);
+});
+
+test('App chat reopens the saved FAQ exchange without inserting a greeting or starting another send', () => {
+    const c = chat('visitor', {app: true});
+    c.app.getHistoryMessage();
+    finish(c.history(), {code:200,result:{list:[
+        {...message(22), content:'请检查网络。', auto_reply_type:'faq'},
+        {...message(21), content:'连接不上怎么办？', mes_type:'visitor'},
+    ]}});
+    assert.deepEqual(Array.from(c.app.timeline, item=>item.id), [21,22]);
+    assert.equal(c.app.timeline[1].auto_reply_type, 'faq');
+    assert.equal(c.app.faqExpanded, true);
+    assert.equal(c.requests.length, 1);
+});
+
+test('App FAQ is outside chat history and uses the same real presence node as the browser', () => {
+    const html = fs.readFileSync(path.join(__dirname,'../static/templates/chat_page.html'),'utf8');
+    assert.ok(html.indexOf('id="support-faq-heading"') < html.indexOf('<chat-window'));
+    assert.equal((html.match(/class="chat-window-status"/g) || []).length,1);
+    assert.doesNotMatch(html,/自动问答|客服助手/);
+    const c = chat('visitor', {app: true});
+    c.app.setAgentPresence(false,undefined,false);
+    assert.equal(c.app.chatTitle, '客服离线，可留言');
+    c.app.setAgentPresence(true);
+    assert.equal(c.app.chatTitle, '客服在线');
 });

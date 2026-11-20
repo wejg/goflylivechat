@@ -81,6 +81,12 @@ App 客户端还需完成（本次没有修改 Flutter）：
 
 内部接口为 `POST /api/internal/support/tickets/consume` 和 `POST /api/internal/support/sessions/check`，专用 `X-Support-Key` 请求头，只在服务器间使用。故障不降级为匿名身份。内部接口仍可由网络/反代进一步限制到 GoFly 来源，不能让 CDN 缓存会话、历史或附件。
 
+## App 内嵌客服 FAQ
+
+App 入口继续加载 GoFly 的 `/livechat`。常见问题默认在聊天记录上方展开。点选问题后，`POST /2/message` 携带 `faq_id` 和消息幂等键。GoFly 按当前客服会话的平台选择答案，并在同一事务中保存用户提问和 `faq` 自动回复。页面短暂展示「正在回复…」后渲染已保存的答复。人工在线状态使用原有状态节点，已有 App 的「咨询指引」仍可控制同一处 FAQ 折叠。输入框文字和附件照常保存，客服离线也可留言。
+
+题库在 `common/support_faq.go`。每个条目有稳定的 ID、问题和默认答案，购买与续费可覆盖 Apple 或 Android 文案。选项从同一题库渲染，发布时让 GoFly 二进制、模板和样式一起上线。
+
 ## 本地验证
 
 测试只能指向一次性数据库，不能使用业务库。GoFly 用 `GOFLY_TEST_DB=1` 和 `GOFLY_DB_*`，App 用 `TEST_DATABASE_URL`。已覆盖票据并发消费/重放、来源撤销、跨账号/跨来源、切号撤销、WS 失效、客服归属和附件权限。两端完整 Go 包编译，以及两个真实服务和独立 PostgreSQL/MySQL 的浏览器联调结果记录在实现计划中。

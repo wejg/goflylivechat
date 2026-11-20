@@ -26,19 +26,33 @@
     <link rel="stylesheet" href="/static/css/common.css?v=sdsderfrgfgdfdf" />
     <link rel="stylesheet" href="/static/css/icono.min.css" />
     <link rel="stylesheet" href="/static/css/icon/iconfont.css?v=fgjlgfda"/>
-    <link rel="stylesheet" href="/static/css/visitor-chat.css?v=5">
+    <link rel="stylesheet" href="/static/css/visitor-chat.css?v=11">
 </head>
 <body class="visitorBody support-chat">
 <div id="app" class="chatCenter" v-cloak @click="showFaceIcon=false;showIconBtns=false">
     <template>
         <!--Customer Service Code-->
         <div class="chatEntTitle support-header" v-show="!isIframe">
-            <el-avatar class="chatEntTitleLogo" :size="36" :src="kefuInfo.avatar"></el-avatar>
-            <div class="support-heading"><h1>客服与帮助</h1><span>描述问题，我们会认真查看</span></div>
+            <i v-if="!faqMode" class="el-icon-service support-header-icon" aria-hidden="true"></i>
+            <div class="support-heading"><h1>客服与帮助</h1><span v-if="!faqMode">描述问题，我们会认真查看</span></div>
         </div>
         <div class="chatEntBox">
             <div class="chat-window-status" :class="{'is-online':showKfonline && !socketClosed && !sessionFailed,'is-error':socketClosed || sessionFailed}" role="status"><span class="support-status-dot" aria-hidden="true"></span><span><{chatTitle}></span></div>
-            <section class="support-guide" :class="{'is-collapsed':msgList.length && !guideExpanded}" v-if="historyReady" aria-label="咨询指引">
+            <section v-if="faqMode" class="support-faq-options" aria-labelledby="support-faq-heading">
+                <div class="support-faq-options-header">
+                    <h2 id="support-faq-heading"><i class="el-icon-service" aria-hidden="true"></i>常见问题</h2>
+                    <button type="button" class="support-faq-expand" :aria-expanded="String(faqExpanded)"
+                            aria-controls="support-faq-choices" @click.stop="faqExpanded=!faqExpanded">
+                        <span v-text="faqExpanded ? '收起' : '展开'"></span>
+                        <i :class="faqExpanded ? 'el-icon-arrow-up' : 'el-icon-arrow-down'" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div id="support-faq-choices" class="support-faq-choices" v-show="faqExpanded">
+                    <button v-for="entry in faqQuestions" :key="entry.id" type="button" :disabled="sendDisabled || faqReplyPending || socketClosed || !!(attachment && attachment.uploading)"
+                            @click="askFaq(entry.id)" v-text="entry.question"></button>
+                </div>
+            </section>
+            <section class="support-guide" :class="{'is-collapsed':msgList.length && !guideExpanded}" v-if="!faqMode && historyReady" aria-label="咨询指引">
                 <button v-if="msgList.length" type="button" class="support-guide-toggle" :aria-expanded="String(guideExpanded)" aria-controls="support-guidance" @click="guideExpanded=!guideExpanded"><{guideExpanded ? '收起' : '咨询指引'}> <span aria-hidden="true"><{guideExpanded ? '−' : '+'}></span></button>
                 <div id="support-guidance" v-show="!msgList.length || guideExpanded">
                     <span class="support-guide-label">咨询指引</span>
@@ -48,12 +62,16 @@
                     <div class="support-topics" aria-label="选择问题类型"><button v-for="topic in topics" :key="topic" type="button" @click="selectTopic(topic)"><{topic}></button></div>
                 </div>
             </section>
-            <chat-window ref="messageList" class="chatContext chatVisitorPage chatBox" :items="msgList" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
+            <chat-window ref="messageList" class="chatContext chatVisitorPage chatBox" :class="{'is-faq-chat':faqMode}" :items="timeline" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
                          @older="getHistoryMessage" @newer="getNewerMessages" @latest="showLatestMessages" @position="onListPosition" @click.native.capture="onMessageClick" @keydown.native.capture="onMessageKeydown" @click.native="$refs.composer.blur()">
                 <template slot-scope="row">
-                    <div class="support-message" :class="{'chatBoxMe':!row.item.is_kefu,'is-consecutive':isConsecutive(row.item),'is-automatic':!!row.item.auto_reply_type}">
+                    <div v-if="row.item === faqWaitingRow" class="support-faq-waiting" role="status">正在回复…</div>
+                    <div v-else class="support-message" :class="{'chatBoxMe':!row.item.is_kefu,'is-consecutive':isConsecutive(row.item),'is-automatic':!!row.item.auto_reply_type && row.item.auto_reply_type!=='faq'}">
                         <div class="chatTime" v-if="messageTime(row.item)"><span><{messageTime(row.item)}></span></div>
-                        <div v-if="row.item.auto_reply_type" class="support-auto-notice"><span class="support-auto-label"><{row.item.auto_reply_type==='offline' ? '自动提示' : '自动回复'}></span><div v-html="row.item.content"></div></div>
+                        <div v-if="row.item.auto_reply_type==='faq'" class="support-message-line" aria-live="polite">
+                            <div class="chatContent support-faq-reply"><span class="support-auto-label">自动回复</span><div v-html="row.item.content"></div></div>
+                        </div>
+                        <div v-else-if="row.item.auto_reply_type" class="support-auto-notice"><span class="support-auto-label"><{row.item.auto_reply_type==='offline' ? '自动提示' : '自动回复'}></span><div v-html="row.item.content"></div></div>
                         <div v-else-if="row.item.is_kefu" class="support-message-line">
                             <el-avatar class="support-avatar" :size="30" :src="row.item.avator"></el-avatar>
                             <div class="chatMsgContent">
@@ -73,7 +91,7 @@
             </chat-window>
 
             <div class="chatBoxSend" @click.stop>
-                <p class="support-topic-hint" v-if="topicHint"><{topicHint}></p>
+                <p class="support-topic-hint" v-if="!faqMode && topicHint"><{topicHint}></p>
                 <div v-if="attachment" class="support-attachment" aria-label="待发送附件">
                     <button v-if="attachment.preview" type="button" class="support-preview-image" @click="openImage(attachment.preview)" aria-label="预览待发送图片"><img :src="attachment.preview" @load="attachmentPreviewLoaded" alt="待发送图片"></button>
                     <div class="support-attachment-info"><div><{attachment.file.name}></div><small><{fileSize(attachment.file.size)}><{attachment.uploading ? ' · 上传中 '+attachment.progress+'%' : ' · 确认后发送'}></small><progress v-if="attachment.uploading" max="100" :value="attachment.progress" aria-label="附件上传进度"></progress></div>
@@ -85,7 +103,7 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                     </button>
                     <div class="support-input-wrap">
-                        <textarea ref="composer" class="support-input" rows="1" maxlength="1000" :placeholder="!showKfonline && !serviceOpen ? '留言咨询…' : '描述问题…'" aria-label="消息内容" v-model="messageContent" @keydown="onComposerKeydown" @focus="showFaceIcon=false;showIconBtns=false"></textarea>
+                        <textarea ref="composer" class="support-input" rows="1" maxlength="1000" :placeholder="faqMode ? (showKfonline ? '输入消息…' : '给客服留言…') : (!showKfonline && !serviceOpen ? '留言咨询…' : '描述问题…')" aria-label="消息内容" v-model="messageContent" @keydown="onComposerKeydown" @focus="showFaceIcon=false;showIconBtns=false"></textarea>
                     </div>
                     <button type="button" class="support-icon support-face" aria-label="选择表情" aria-controls="support-faces" :aria-expanded="String(showFaceIcon)" @click="$refs.composer.blur();showFaceIcon=!showFaceIcon;showIconBtns=false">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14.5c1.8 2.7 6.2 2.7 8 0"/><path d="M8.5 9h.01M15.5 9h.01" stroke-width="3"/></svg>
@@ -94,7 +112,9 @@
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
                     </button>
                 </div>
-                <div class="support-composer-meta" v-if="messageContent.length>=800 || (messageSaved && !showKfonline && !serviceOpen)"><span role="status"><{messageSaved && !showKfonline && !serviceOpen ? '留言已保存，客服将在服务时间查看' : ''}></span><span v-if="messageContent.length>=800"><{messageContent.length}>/1000</span></div>
+                <div class="support-composer-meta" v-if="messageContent.length>=800 || composerStatus">
+                    <span role="status" v-text="composerStatus"></span><span v-if="messageContent.length>=800"><{messageContent.length}>/1000</span>
+                </div>
                 <input ref="imagePicker" type="file" accept="image/jpeg,image/png,image/gif" hidden @change="attachmentChosen($event,true)">
                 <input ref="filePicker" type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.7z,.mp3,.mp4" hidden @change="attachmentChosen($event,false)">
                 <div id="support-attachments" class="support-attachments" v-show="showIconBtns">
@@ -122,6 +142,7 @@
 </body>
 <script>
     var APP_CHAT_ENABLED={{.AppChatEnabled}};
+    var FAQ_QUESTIONS={{.FAQQuestions}};
     var KEFU_ID=getQuery("user_id");
     var INITIAL_VISITOR_ID=getQuery("visitor_id") || "";
     var INITIAL_VISITOR_NAME=getQuery("visitor_name") || "";
@@ -140,6 +161,11 @@
             msgListNum:[],
             messageContent:"",
             guideExpanded:false,
+            faqMode:APP_CHAT_ENABLED,
+            faqQuestions:FAQ_QUESTIONS,
+            faqExpanded:true,
+            faqReplyPending:false,
+            faqWaitingRow:{},
             topics:['连接问题','速度慢','购买与支付','其他问题'],
             topicHint:'',
             messageSaved:false,
@@ -179,7 +205,29 @@
                 list:[],
             },
         },
+        computed:{
+            composerStatus(){
+                if(!this.messageSaved) return '';
+                if(this.faqMode) return '消息已保存';
+                return !this.showKfonline && !this.serviceOpen ? '留言已保存，客服将在服务时间查看' : '';
+            },
+            visibleMessages(){
+                return this.faqMode ? this.msgList.filter(item=>item.auto_reply_type!=='offline') : this.msgList;
+            },
+            timeline(){
+                return this.faqReplyPending && this.listAtBottom && !this.hasNewer
+                    ? [...this.visibleMessages,this.faqWaitingRow] : this.visibleMessages;
+            },
+        },
         methods: {
+            askFaq(id){
+                const entry=this.faqQuestions.find(question=>question.id===id);
+                if(!this.faqMode || !entry || this.faqReplyPending) return;
+                const failed=this.msgList.find(item=>item.failed && item.faqId===id && item.visitor_id===this.visitor.visitor_id);
+                if(this.sendMessage(failed || this.outgoingMessage(entry.question,false,id))){
+                    this.$refs.composer.blur();
+                }
+            },
             setAgentPresence(online,name,serviceOpen){
                 this.presenceVersion++;
                 const hoursChanged=typeof serviceOpen==='boolean' && this.serviceOpen!==serviceOpen;
@@ -187,7 +235,7 @@
                 const changed=this.showKfonline!==online;
                 this.showKfonline=online;
                 if(changed || hoursChanged || name || this.chatTitle==='正在连接...' || this.chatTitle==='已连接，正在获取客服状态…'){
-                    this.chatTitle=online ? '客服在线' : !this.serviceOpen ? '当前休息 · 10:00–18:00（北京时间）' : '客服暂未在线，可以留言';
+                    this.chatTitle=online ? '客服在线' : this.faqMode ? '客服离线，可留言' : !this.serviceOpen ? '当前休息 · 10:00–18:00（北京时间）' : '客服暂未在线，可以留言';
                 }
             },
             guidanceText(){
@@ -302,36 +350,9 @@
                     this.scrollBottom();
                 }
                 if (redata.type == "message") {
-                    let msg = redata.data
-                    this.visitor.to_id=msg.id;
-                    if(msg.message_id && this.msgList.some(message=>message.id==msg.message_id)){ return; }
-
-                    let content = {}
-                    content.avator = msg.avator;
-                    content.name = msg.name;
-                    content.content =replaceContent(msg.content);
-                    content.imageOnly=this.isImageContent(msg.content);
-                    content.is_kefu = true;
-                    content.time = msg.time;
-                    content.id = msg.message_id;
-                    content.auto_reply_type = msg.auto_reply_type || '';
-                    const follow=this.listAtBottom && !this.hasNewer;
-                    if(follow){
-                        this.newerCursor=Math.max(this.newerCursor || 0,content.id || 0);
-                        this.msgList.push(content);this.sortMessages();this.trimMessages();
-                    }else{this.hasNewer=true;this.newerVersion++;}
-
-                    notify(msg.name, {
-                        body: msg.content,
-                        icon: msg.avator
-                    },function(notification) {
-                        window.focus();
-                        notification.close();
-                    });
-                    if(follow){this.scrollBottom();}
-                    flashTitle();
-                    clearInterval(this.timer);
-                    this.alertSound();
+                    const msg=redata.data;
+                    if(msg.id) this.visitor.to_id=msg.id;
+                    if(!this.receiveChatMessage(msg,true)) return;
                 }
                 if (redata.type == "close") {
                     this.setAgentPresence(false);
@@ -360,19 +381,43 @@
                 }
                 window.parent.postMessage(redata,"*");
             },
+            receiveChatMessage(msg,fromSocket){
+                if(this.faqMode && msg.auto_reply_type==='offline') return false;
+                if(msg.message_id && this.msgList.some(message=>message.id==msg.message_id)) return false;
+                const content={
+                    avator:msg.avator,name:msg.name,content:replaceContent(msg.content),
+                    imageOnly:this.isImageContent(msg.content),is_kefu:true,time:msg.time,
+                    id:msg.message_id,auto_reply_type:msg.auto_reply_type || '',
+                };
+                if(this.listAtBottom && !this.hasNewer){
+                    if(fromSocket) this.newerCursor=Math.max(this.newerCursor || 0,content.id || 0);
+                    this.msgList.push(content);this.sortMessages();this.trimMessages();this.scrollBottom();
+                }else{this.hasNewer=true;this.newerVersion++;}
+                if(fromSocket){
+                    notify(msg.name,{body:msg.content,icon:msg.avator},notification=>{
+                        window.focus();notification.close();
+                    });
+                    flashTitle();
+                    clearInterval(this.timer);
+                    this.alertSound();
+                }
+                return true;
+            },
             chatToUser:function() {
                 if(this.sendDisabled || (this.attachment && this.attachment.uploading)) return;
                 const raw=this.messageContent.trim();
                 if(!raw){this.messageContent='';return;}
                 if(raw.length>1000){this.$message({message:'消息不能超过 1000 字',type:'warning'});return;}
                 this.messageContent=raw;
-                const failed=this.msgList.find(item=>item.failed && !item.attachment && item.rawContent===raw && item.visitor_id===this.visitor.visitor_id);
-                this.sendMessage(failed || this.outgoingMessage(raw,false));
+                const failed=this.msgList.find(item=>item.failed && !item.attachment && !item.faqId && item.rawContent===raw && item.visitor_id===this.visitor.visitor_id);
+                if(this.sendMessage(failed || this.outgoingMessage(raw,false)) && this.faqMode){
+                    this.$refs.composer.blur();
+                }
             },
             isImageContent(raw){return /^img\[[^\]]+\]$/.test(String(raw || '').trim());},
-            outgoingMessage(raw,attachment){
+            outgoingMessage(raw,attachment,faqId){
                 return {client_message_id:Date.now()+'-'+Math.random().toString(36).slice(2),
-                    visitor_id:this.visitor.visitor_id,rawContent:raw,attachment:!!attachment,
+                    visitor_id:this.visitor.visitor_id,rawContent:raw,attachment:!!attachment,faqId,
                     avator:this.visitor.avator,name:this.visitor.name,content:replaceContent(raw),
                     is_kefu:false,time:this.getNowDate(),sending:false,failed:false,error:'',id:0,
                     preview:'',imageWidth:150,imageHeight:150,imageOnly:this.isImageContent(raw)};
@@ -382,7 +427,7 @@
                 this.sendMessage(item);
             },
             sendMessage(item){
-                if(this.sendDisabled || this.sessionFailed || (this.attachment && this.attachment.uploading)) return;
+                if(this.sendDisabled || this.sessionFailed || (item.faqId && this.faqReplyPending) || (this.attachment && this.attachment.uploading)) return;
                 if(this.socketClosed){this.$message({message:'连接已关闭，请重新进入客服',type:'warning'});return;}
                 if(!this.msgList.includes(item) && this.msgList.filter(message=>message.failed || message.sending).length>=200){
                     this.$message({message:'未发送消息较多，请先重试已有消息',type:'warning'});return;
@@ -394,8 +439,9 @@
                 if(!this.msgList.includes(item)) this.msgList.push(item);
                 this.trimMessages();this.scrollBottom();
                 let sent=false;
-                $.ajax({url:'/2/message',type:'post',timeout:15000,
-                    data:{type:'visitor',content:item.rawContent,client_message_id:item.client_message_id,from_id:item.visitor_id,to_id:this.visitor.to_id},
+                const data={type:'visitor',content:item.rawContent,client_message_id:item.client_message_id,from_id:item.visitor_id,to_id:this.visitor.to_id};
+                if(item.faqId) data.faq_id=item.faqId;
+                $.ajax({url:'/2/message',type:'post',timeout:15000,data,
                     success:res=>{
                         if(item.visitor_id!==this.visitor.visitor_id) return;
                         if(res.code!==200 || !res.result || !res.result.message_id){
@@ -405,9 +451,20 @@
                         sent=true;item.sending=false;item.failed=false;item.id=res.result.message_id;
                         this.msgList=this.msgList.filter(message=>message===item || message.id!==item.id);
                         this.sortMessages();
-                        if(!item.attachment && this.messageContent===item.rawContent){this.messageContent='';this.topicHint='';}
-                        this.messageSaved=true;
+                        if(!item.attachment && !item.faqId && this.messageContent===item.rawContent){this.messageContent='';this.topicHint='';}
+                        this.messageSaved=!item.faqId;
                         clearInterval(this.timer);this.sendSound();
+                        const reply=res.result.auto_reply;
+                        if(reply){
+                            this.faqReplyPending=true;
+                            this.scrollBottom();
+                            this._faqReplyTimer=setTimeout(()=>{
+                                this.faqReplyPending=false;
+                                if(!this.sessionFailed && this.visitor.visitor_id===item.visitor_id){
+                                    this.receiveChatMessage(reply,false);
+                                }
+                            },850);
+                        }
                     },
                     error:()=>{if(item.visitor_id===this.visitor.visitor_id){item.error='发送失败，请重试';this.$message({message:item.error,type:'error'});}},
                     complete:()=>{
@@ -422,7 +479,9 @@
                 this.setAgentPresence(false);
                 if(!this.socketClosed && !this.sessionFailed){this.chatTitle='连接中断，正在重连…';}
                 if(APP_CHAT_ENABLED && !this.sessionFailed){
-                    $.ajax({url:'/visitor/session',type:'GET',error:()=>this.sessionExpired()});
+                    $.ajax({url:'/visitor/session',type:'GET',error:xhr=>{
+                        if(xhr.status===401 || xhr.status===403) this.sessionExpired();
+                    }});
                 }
                 console.log("ws:onclose");
                 this.focusSendConn=true;
@@ -455,7 +514,8 @@
                         KEFU_ID=this.visitor.to_id;
                         this.sessionFailed=false;
                         this.sendDisabled=false;
-                        // 首屏消息不等待实时连接，弱网下也能先查看历史记录。
+                        // WebView can display local help while the saved messages load.
+                        if(this.faqMode) this.historyReady=true;
                         this.getHistoryMessage();
                         this.initConn();
                     },
@@ -509,6 +569,7 @@
                 const boundary=newer ? persisted[persisted.length-1] : persisted[0];
                 if(boundary && (newer || params.page>1)){params[newer?'after_id':'before_id']=newer ? (this.newerCursor || boundary.id) : boundary.id;}
                 const latest=!newer && params.page==1;
+                let loaded=false;
                 // 成功后只替换旧快照，保留请求期间收到或仍在发送的消息。
                 const previousMessages=new Set(latest ? this.msgList.filter(message=>!message.sending && !message.failed) : []);
                 let _this=this;
@@ -523,6 +584,7 @@
                     if(res.code!=200 || request!=_this.historyRequest || params.visitor_id!=_this.visitor.visitor_id){
                         return;
                     }
+                    loaded=true;
                     if(latest){
                         _this.historyReady=true;
                         _this.loadFailed=false;
@@ -563,7 +625,10 @@
                     complete:function(){
                         if(request==_this.historyRequest){
                             _this.historyLoading=false;
-                            if(!_this.historyReady){_this.loadFailed=true;_this.showLoadMore=true;}
+                            if(!loaded && latest){
+                                _this.showLoadMore=true;
+                                if(!_this.historyReady) _this.loadFailed=true;
+                            }
                         }
                     }
                 });
@@ -824,6 +889,9 @@
             },
         },
         watch:{
+            guideExpanded(expanded){
+                if(this.faqMode) this.faqExpanded=expanded;
+            },
             messageContent(){if(this.messageContent) this.messageSaved=false;this.$nextTick(this.resizeComposer);},
             msgList(){this.releaseMessagePreviews();},
             imageViewer(){this.releaseMessagePreviews();},
@@ -837,6 +905,7 @@
             }
         },
         beforeDestroy:function(){
+            clearTimeout(this._faqReplyTimer);
             document.removeEventListener('paste',this.onPasteUpload);
             this.clearAttachment();
             if(this._messagePreviews){for(const url of this._messagePreviews) URL.revokeObjectURL(url);this._messagePreviews.clear();}

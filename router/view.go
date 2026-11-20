@@ -46,6 +46,7 @@ func PageChat(c *gin.Context) {
 
 	c.HTML(http.StatusOK, "chat_page.html", gin.H{
 		"AppChatEnabled": common.AppChatEnabled(),
+		"FAQQuestions":   common.SupportQuestions(),
 		"Refer":          referralSource, // Keeping original template variable name
 	})
 }

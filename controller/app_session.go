@@ -14,13 +14,12 @@ import (
 	"goflylivechat/ws"
 )
 
-func appSessionResponse(c *gin.Context, visitorID string) {
-	v := models.FindVisitorByVistorId(visitorID)
-	if v.ID == 0 {
+func appSessionResponse(c *gin.Context, visitor models.Visitor, session *models.AppVisitorSession) {
+	if visitor.ID == 0 {
 		c.JSON(401, gin.H{"code": 401, "msg": "会话不存在"})
 		return
 	}
-	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": v})
+	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": visitor, "support_platform": session.Platform})
 }
 func appSessionEnabled(c *gin.Context) bool {
 	c.Header("Cache-Control", "no-store")
@@ -69,7 +68,7 @@ func PostAppSession(c *gin.Context) {
 		ws.CloseAppSession(hash)
 	}
 	setAppCookie(c, token, session.ExpiresAt, int(time.Until(session.ExpiresAt).Seconds()))
-	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": visitor})
+	appSessionResponse(c, visitor, session)
 }
 func GetAppSession(c *gin.Context) {
 	if !appSessionEnabled(c) {
@@ -80,7 +79,7 @@ func GetAppSession(c *gin.Context) {
 		c.JSON(401, gin.H{"code": 401, "msg": "请重新进入客服"})
 		return
 	}
-	appSessionResponse(c, s.VisitorID)
+	appSessionResponse(c, models.FindVisitorByVistorId(s.VisitorID), s)
 }
 func DeleteAppSession(c *gin.Context) {
 	if !appSessionEnabled(c) {

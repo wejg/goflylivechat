@@ -1,11 +1,17 @@
 package models
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jinzhu/gorm"
 )
+
+const FAQReplyKeyPrefix = "faq-reply:"
+
+var ErrFAQMessageConflict = errors.New("FAQ message key or conversation conflict")
 
 type Message struct {
 	Model
@@ -43,6 +49,60 @@ func CreateAutoReply(kefuID, visitorID, content, replyType string, visitorMessag
 	return createMessage(kefuID, visitorID, content, "kefu", replyType, visitorMessageID)
 }
 
+func faqReplyKey(visitorID, clientID string, messageID uint) string {
+	source := fmt.Sprintf("%s:%d:%s", visitorID, messageID, clientID)
+	return fmt.Sprintf("%s%x", FAQReplyKeyPrefix, sha256.Sum256([]byte(source)))
+}
+
+// CreateFAQExchange commits both messages before replying, so refreshing or
+// retrying after a network failure cannot leave an incomplete exchange.
+func CreateFAQExchange(kefuID, visitorID, question, answer, clientID string) (uint, Message, bool, error) {
+	var reply Message
+	tx := DB.Begin()
+	if tx.Error != nil {
+		return 0, reply, false, tx.Error
+	}
+	defer tx.Rollback()
+	var visitor Visitor
+	if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("visitor_id=?", visitorID).First(&visitor).Error; err != nil {
+		return 0, reply, false, err
+	}
+	if visitor.ToId != kefuID {
+		return 0, reply, false, ErrFAQMessageConflict
+	}
+	var message Message
+	err := tx.Where("client_message_id=?", clientID).First(&message).Error
+	if err == nil {
+		if message.VisitorId != visitorID || message.KefuId != kefuID || message.MesType != "visitor" || message.Content != question {
+			return 0, reply, false, ErrFAQMessageConflict
+		}
+		err = tx.Where("client_message_id=? AND visitor_id=? AND auto_reply_type=?", faqReplyKey(visitorID, *message.ClientMessageID, message.ID), visitorID, "faq").First(&reply).Error
+		if gorm.IsRecordNotFoundError(err) {
+			err = ErrFAQMessageConflict
+		}
+		return message.ID, reply, false, err
+	}
+	if !gorm.IsRecordNotFoundError(err) {
+		return 0, reply, false, err
+	}
+	message = Message{KefuId: kefuID, VisitorId: visitorID, Content: question, MesType: "visitor", Status: "unread", ClientMessageID: &clientID}
+	if err := tx.Create(&message).Error; err != nil {
+		if isDuplicateErr(err) {
+			err = ErrFAQMessageConflict
+		}
+		return 0, reply, false, err
+	}
+	replyKey := faqReplyKey(visitorID, clientID, message.ID)
+	reply = Message{KefuId: kefuID, VisitorId: visitorID, Content: answer, MesType: "kefu", Status: "unread", ClientMessageID: &replyKey, AutoReplyType: "faq"}
+	if err := tx.Create(&reply).Error; err != nil {
+		return 0, reply, false, err
+	}
+	if err := tx.Commit().Error; err != nil {
+		return 0, reply, false, err
+	}
+	return message.ID, reply, true, nil
+}
+
 func createMessage(kefuID, visitorID, content, mesType, autoReplyType string, visitorMessageID uint, clientMessageID ...string) (uint, error) {
 	db := DB
 	if mesType == "kefu" {
@@ -60,7 +120,7 @@ func createMessage(kefuID, visitorID, content, mesType, autoReplyType string, vi
 		}
 		if autoReplyType == "offline" {
 			var lastReply Message
-			err := db.Where("visitor_id=? AND kefu_id=? AND mes_type=? AND auto_reply_type<>?", visitorID, kefuID, "kefu", "keyword").Order("id DESC").First(&lastReply).Error
+			err := db.Where("visitor_id=? AND kefu_id=? AND mes_type=? AND auto_reply_type NOT IN (?)", visitorID, kefuID, "kefu", []string{"keyword", "faq"}).Order("id DESC").First(&lastReply).Error
 			if err != nil && err != gorm.ErrRecordNotFound {
 				return 0, err
 			}

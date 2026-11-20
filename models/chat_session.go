@@ -22,6 +22,7 @@ type AppVisitorSession struct {
 	Hash            string     `gorm:"primary_key;size:64" json:"-"`
 	VisitorID       string     `gorm:"size:100;not null" json:"-"`
 	AppID           string     `gorm:"size:80;not null" json:"-"`
+	Platform        string     `gorm:"size:16;not null;default:unknown" json:"-"`
 	UserID          string     `gorm:"size:100;not null" json:"-"`
 	SourceSessionID string     `gorm:"size:128;not null" json:"-"`
 	ExpiresAt       time.Time  `gorm:"not null" json:"-"`
@@ -47,9 +48,14 @@ func EnsureChatSchema() error {
 	for _, stmt := range []string{
 		appPushSchema,
 		"CREATE TABLE IF NOT EXISTS app_visitor_mapping (app_id varchar(80) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, user_id varchar(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, visitor_id varchar(100) NOT NULL, PRIMARY KEY(app_id,user_id), UNIQUE KEY uniq_app_visitor(visitor_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
-		"CREATE TABLE IF NOT EXISTS visitor_session (hash varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, visitor_id varchar(100) NOT NULL, app_id varchar(80) NOT NULL, user_id varchar(100) NOT NULL, source_session_id varchar(128) NOT NULL, expires_at datetime(6) NOT NULL, verified_until datetime(6) NOT NULL, revoked_at datetime(6) NULL, KEY session_visitor(visitor_id), KEY session_expiry(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		"CREATE TABLE IF NOT EXISTS visitor_session (hash varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY, visitor_id varchar(100) NOT NULL, app_id varchar(80) NOT NULL, platform varchar(16) NOT NULL DEFAULT 'unknown', user_id varchar(100) NOT NULL, source_session_id varchar(128) NOT NULL, expires_at datetime(6) NOT NULL, verified_until datetime(6) NOT NULL, revoked_at datetime(6) NULL, KEY session_visitor(visitor_id), KEY session_expiry(expires_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 	} {
 		if err := DB.Exec(stmt).Error; err != nil {
+			return err
+		}
+	}
+	if !hasColumn("visitor_session", "platform") {
+		if err := DB.Exec("ALTER TABLE visitor_session ADD COLUMN platform varchar(16) NOT NULL DEFAULT 'unknown'").Error; err != nil && !hasColumn("visitor_session", "platform") {
 			return err
 		}
 	}
@@ -112,7 +118,13 @@ func CreateAppVisitorSession(ctx context.Context, ticket, clientIP string) (Visi
 	if expiry.Before(lease) {
 		lease = expiry
 	}
-	session := &AppVisitorSession{Hash: AppSessionHash(token), AppID: identity.AppID, UserID: identity.UserID, SourceSessionID: identity.SourceSessionID, ExpiresAt: expiry, VerifiedUntil: lease}
+	platform := identity.Extra["platform"]
+	switch platform {
+	case "ios", "macos", "android", "ohos", "windows", "linux":
+	default:
+		platform = "unknown"
+	}
+	session := &AppVisitorSession{Hash: AppSessionHash(token), AppID: identity.AppID, Platform: platform, UserID: identity.UserID, SourceSessionID: identity.SourceSessionID, ExpiresAt: expiry, VerifiedUntil: lease}
 	tx := DB.Begin()
 	if tx.Error != nil {
 		return v, "", nil, tx.Error

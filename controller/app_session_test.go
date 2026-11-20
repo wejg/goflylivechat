@@ -46,10 +46,14 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 			return
 		}
 		userID := "A"
+		platform := "ios"
 		if strings.HasPrefix(body.Ticket, "B") {
 			userID = "B"
+			platform = "unsupported-platform"
+		} else if strings.HasPrefix(body.Ticket, "Android") {
+			platform = "android"
 		}
-		json.NewEncoder(w).Encode(map[string]interface{}{"code": "ok", "data": common.AppIdentity{AppID: appID, UserID: userID, SourceSessionID: "source_" + userID, SourceExpiresAt: time.Now().Add(time.Hour), Name: "Nickname"}})
+		json.NewEncoder(w).Encode(map[string]interface{}{"code": "ok", "data": common.AppIdentity{AppID: appID, UserID: userID, SourceSessionID: "source_" + userID, SourceExpiresAt: time.Now().Add(time.Hour), Name: "Nickname", Extra: map[string]string{"platform": platform}}})
 	}))
 	defer source.Close()
 	t.Setenv("GOFLY_ENV", "development")
@@ -77,6 +81,19 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 		engine.ServeHTTP(w, req)
 		return w
 	}
+	checkPlatform := func(w *httptest.ResponseRecorder, want string) string {
+		t.Helper()
+		var response struct {
+			Platform string `json:"support_platform"`
+			Result   struct {
+				VisitorID string `json:"visitor_id"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != 200 || response.Platform != want || response.Result.VisitorID == "" {
+			t.Fatalf("wanted platform %q and visitor ID: HTTP %d %s", want, w.Code, w.Body.String())
+		}
+		return response.Result.VisitorID
+	}
 	ticket := "A" + tools.Uuid()
 	body := `{"ticket":"` + ticket + `"}`
 	for _, origin := range []string{"", "http://evil.local"} {
@@ -88,6 +105,7 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	visitorID := checkPlatform(w, "ios")
 	cookies := w.Result().Cookies()
 	if len(cookies) != 1 {
 		t.Fatal("missing session cookie")
@@ -105,7 +123,13 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 	if w = request("GET", "", cookie, ""); w.Code != 200 {
 		t.Fatal("restore failed", w.Body.String())
 	}
-	peer := request("POST", `{"ticket":"A`+tools.Uuid()+`"}`, nil, "http://chat.local").Result().Cookies()[0]
+	android := request("POST", `{"ticket":"Android`+tools.Uuid()+`"}`, nil, "http://chat.local")
+	if checkPlatform(android, "android") != visitorID {
+		t.Fatal("changing platform split the account's chat history")
+	}
+	peer := android.Result().Cookies()[0]
+	checkPlatform(request("GET", "", cookie, ""), "ios")
+	checkPlatform(request("GET", "", peer, ""), "android")
 
 	// Failure to revoke the old cookie must not publish the newly minted identity.
 	var failed atomic.Bool
@@ -133,6 +157,7 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
+	checkPlatform(w, "unknown")
 	bCookie := w.Result().Cookies()[0]
 	if request("GET", "", cookie, "").Code != 401 {
 		t.Fatal("old account cookie survived rotation")

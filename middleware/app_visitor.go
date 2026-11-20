@@ -35,6 +35,7 @@ func appVisitorIdentity(c *gin.Context) bool {
 	}
 	c.Set("visitor_id", s.VisitorID)
 	c.Set("app_session_hash", s.Hash)
+	c.Set("app_platform", s.Platform)
 	return true
 }
 

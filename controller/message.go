@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
@@ -21,7 +22,7 @@ func messageIdempotencyKey(c *gin.Context) string {
 	if key == "" {
 		key = strings.TrimSpace(c.PostForm("client_message_id"))
 	}
-	if len([]rune(key)) > 100 {
+	if len([]rune(key)) > 100 || strings.HasPrefix(strings.ToLower(key), models.FAQReplyKeyPrefix) {
 		return ""
 	}
 	return key
@@ -42,6 +43,14 @@ func SendMessageV2(c *gin.Context) {
 	content := c.PostForm("content")
 	cType := c.PostForm("type")
 	clientMessageID := messageIdempotencyKey(c)
+	var faqAnswer string
+	if faqID := c.PostForm("faq_id"); faqID != "" {
+		content, faqAnswer = common.SupportFAQ(faqID, c.GetString("app_platform"))
+		if !common.AppChatEnabled() || faqAnswer == "" || clientMessageID == "" {
+			c.JSON(200, gin.H{"code": 400, "msg": "常见问题无效，请刷新后重试"})
+			return
+		}
+	}
 	if content == "" || len([]rune(content)) > 2048 {
 		c.JSON(200, gin.H{
 			"code": 400,
@@ -74,7 +83,8 @@ func SendMessageV2(c *gin.Context) {
 		c.JSON(403, gin.H{"code": 403, "msg": err.Error()})
 		return
 	}
-	if existing, found, err := models.FindMessageByClientID(clientMessageID); err != nil {
+	existing, found, err := models.FindMessageByClientID(clientMessageID)
+	if err != nil {
 		c.JSON(200, gin.H{"code": 500, "msg": "消息查询失败，请重试"})
 		return
 	} else if found {
@@ -82,33 +92,40 @@ func SendMessageV2(c *gin.Context) {
 			c.JSON(200, gin.H{"code": 409, "msg": "消息幂等键已被其他会话使用"})
 			return
 		}
-		c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"message_id": existing.ID}})
-		return
+		if faqAnswer == "" {
+			c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"message_id": existing.ID}})
+			return
+		}
 	}
-	//限流
-	if !tools.LimitFreqSingle("sendmessage:"+c.ClientIP(), 1, 2) {
+	rateKey, rateLimit := "sendmessage:"+c.ClientIP(), uint(1)
+	if faqAnswer != "" {
+		rateKey, rateLimit = "sendfaq:"+vistorInfo.VisitorId, 3
+	}
+	if !found && !tools.LimitFreqSingle(rateKey, rateLimit, 2) {
 		c.JSON(200, gin.H{"code": 400, "msg": c.ClientIP() + "发送频率过快"})
 		return
 	}
-	messageID, err := models.CreateMessage(kefuInfo.Name, vistorInfo.VisitorId, content, cType, clientMessageID)
+	var messageID uint
+	var faqReply models.Message
+	created := true
+	if faqAnswer == "" {
+		messageID, err = models.CreateMessage(kefuInfo.Name, vistorInfo.VisitorId, content, cType, clientMessageID)
+	} else {
+		messageID, faqReply, created, err = models.CreateFAQExchange(kefuInfo.Name, vistorInfo.VisitorId, content, faqAnswer, clientMessageID)
+	}
+	if errors.Is(err, models.ErrFAQMessageConflict) {
+		c.JSON(200, gin.H{"code": 409, "msg": "消息已变化，请刷新后重试"})
+		return
+	}
 	if err != nil {
 		c.JSON(200, gin.H{"code": 500, "msg": "消息保存失败，请重试"})
 		return
 	}
-	//var msg TypeMessage
-	if cType == "visitor" {
+	if created {
 		guest, ok := ws.ClientList.Get(vistorInfo.VisitorId)
 		if ok && guest != nil {
 			guest.Touch()
 		}
-		//kefuConns, ok := ws.KefuList[kefuInfo.Name]
-		//if kefuConns == nil || !ok {
-		//	c.JSON(200, gin.H{
-		//		"code": 200,
-		//		"msg":  "ok",
-		//	})
-		//	return
-		//}
 		msg := ws.TypeMessage{
 			Type: "message",
 			Data: ws.ClientMessage{
@@ -124,20 +141,24 @@ func SendMessageV2(c *gin.Context) {
 		}
 		str, _ := json.Marshal(msg)
 		ws.OneKefuMessage(kefuInfo.Name, str)
-		//ws.KefuMessage(vistorInfo.VisitorId, content, kefuInfo)
 		kefu, ok := ws.KefuList.Get(kefuInfo.Name)
 		if !ok || kefu == nil {
 			go SendNoticeEmail(kefuInfo.Name, content+"|"+vistorInfo.Name, content)
 		}
-		go ws.VisitorAutoReply(vistorInfo, kefuInfo, content, messageID)
+		if faqReply.ID == 0 {
+			go ws.VisitorAutoReply(vistorInfo, kefuInfo, content, messageID)
+		} else {
+			ws.KefuMessage(vistorInfo.VisitorId, faqReply.Content, kefuInfo, faqReply.ID)
+		}
 		go models.UpdateVisitorLastMessage(vistorInfo.VisitorId, content)
-		c.JSON(200, gin.H{
-			"code":   200,
-			"msg":    "ok",
-			"result": gin.H{"message_id": messageID},
-		})
 	}
-
+	result := gin.H{"message_id": messageID}
+	if faqReply.ID != 0 {
+		result["auto_reply"] = ws.ClientMessage{
+			MessageId: faqReply.ID, Content: faqReply.Content, Time: faqReply.CreatedAt.UTC().Format(time.RFC3339Nano), AutoReplyType: faqReply.AutoReplyType,
+		}
+	}
+	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": result})
 }
 
 func SendKefuMessage(c *gin.Context) {
