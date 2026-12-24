@@ -396,7 +396,7 @@ test('late visitor details cannot change the selected conversation', () => {
     finish(details[0], { code: 200, result: { visitor_id: 'a', name: 'A', id: 1, extra: '', status: 1 } });
     assert.equal(c.app.visitor.visitor_id, 'b');
     assert.equal(c.app.currentGuest, 'b');
-    assert.equal(c.app.chatTitle, '#2|B');
+    assert.equal(c.app.chatTitle, 'B · #2');
 });
 
 for (const kind of ['agent', 'visitor']) {
@@ -932,8 +932,35 @@ test('App chat reopens the saved FAQ exchange without inserting a greeting or st
     ]}});
     assert.deepEqual(Array.from(c.app.timeline, item=>item.id), [21,22]);
     assert.equal(c.app.timeline[1].auto_reply_type, 'faq');
-    assert.equal(c.app.faqExpanded, true);
+    assert.equal(c.app.faqExpanded, false);
     assert.equal(c.requests.length, 1);
+    c.app.toggleFaq();
+    c.app.getHistoryMessage();
+    history(c.history(), [22,21]);
+    assert.equal(c.app.faqExpanded,true);
+});
+
+test('FAQ initializes once after successful history and respects early input', () => {
+    const c = chat('visitor', {app:true});
+    c.app.getHistoryMessage();
+    fail(c.history());
+    c.app.getHistoryMessage();
+    history(c.history(), [12]);
+    assert.equal(c.app.faqExpanded,false);
+
+    const fresh = chat('visitor', {app:true});
+    fresh.app.getHistoryMessage();
+    history(fresh.history(), []);
+    assert.equal(fresh.app.faqExpanded,true);
+    fresh.app.getHistoryMessage();
+    history(fresh.history(), [15]);
+    assert.equal(fresh.app.faqExpanded,true);
+
+    const slow = chat('visitor', {app:true});
+    slow.app.getHistoryMessage();
+    slow.app.toggleFaq();
+    history(slow.history(), []);
+    assert.equal(slow.app.faqExpanded,false);
 });
 
 test('App FAQ is outside chat history and uses the same real presence node as the browser', () => {

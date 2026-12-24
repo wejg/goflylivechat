@@ -150,7 +150,10 @@
                 return this._keys.get(item);
             },
             heights(){return this.items.map(item=>this._sizes.get(this.key(item)) || (this.inbox ? 68 : 80));},
-            olderHeight(){return this.older ? this.$el.querySelector('.chat-window-action')?.offsetHeight || 32 : 0;},
+            rowsStart(){
+                const padding=this.inbox ? 0 : parseFloat(root.getComputedStyle(this.$el).paddingTop);
+                return padding+(this.older ? this.$el.querySelector('.chat-window-action')?.offsetHeight || 32 : 0);
+            },
             rows(){return Array.from(this.$el.querySelectorAll('[data-chat-row]'));},
             visibleID(){
                 const box=this.$el.getBoundingClientRect(); let id=0;
@@ -166,7 +169,7 @@
                 const rows=this.rows();
                 const row=rows.find(row=>{const rect=row.getBoundingClientRect();return rect.top>=box.top && rect.top<box.bottom;}) || rows.find(row=>{const rect=row.getBoundingClientRect();return rect.bottom>box.top && rect.top<box.bottom;});
                 if(row){this._anchor={key:row.dataset.chatRow,offset:row.getBoundingClientRect().top-box.top};return;}
-                const heights=this.heights(),header=this.olderHeight();
+                const heights=this.heights(),header=this.rowsStart();
                 const range=visibleRange(heights,Math.max(0,this.$el.scrollTop-header),this.$el.clientHeight,0);
                 const item=this.items[range.start];
                 this._anchor=item?{key:this.key(item),offset:this.$el.clientTop+header+range.top-this.$el.scrollTop}:null;
@@ -194,7 +197,7 @@
                 if(edge!==this._edge){this._edge=edge;this.request('newer');}
             },
             updateRange(heights=this.heights()){
-                const next=visibleRange(heights,Math.max(0,this.$el.scrollTop-this.olderHeight()),this.$el.clientHeight||600);
+                const next=visibleRange(heights,Math.max(0,this.$el.scrollTop-this.rowsStart()),this.$el.clientHeight||600);
                 if(Object.keys(next).some(key=>next[key]!==this.range[key])){this.range=next;return true;}
                 return false;
             },
@@ -219,7 +222,7 @@
                     target=this.$el.scrollHeight-this.$el.clientHeight;
                 }else if(this._anchor){
                     const index=this.items.findIndex(item=>this.key(item)===this._anchor.key);
-                    if(index>=0){target=this.$el.clientTop+this.olderHeight()+heights.slice(0,index).reduce((a,b)=>a+b,0)-this._anchor.offset;}
+                    if(index>=0){target=this.$el.clientTop+this.rowsStart()+heights.slice(0,index).reduce((a,b)=>a+b,0)-this._anchor.offset;}
                 }
                 target=Math.max(0,Math.min(target,this.$el.scrollHeight-this.$el.clientHeight));
                 // Reassigning the same offset can cancel WebView momentum scrolling.

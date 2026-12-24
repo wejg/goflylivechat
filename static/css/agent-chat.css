@@ -20,6 +20,33 @@ html, body {
     background: var(--ui-bg);
 }
 
+.stage-intro {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    color: var(--ui-ink-secondary);
+    font-size: 14px;
+}
+.stage-intro i { color: var(--ui-primary); font-size: 56px; }
+.stage-intro strong { color: var(--ui-ink); font-size: 19px; }
+.inspector-toggle {
+    flex-shrink: 0;
+    border: 0;
+    border-radius: 8px;
+    background: var(--ui-primary-soft);
+    color: var(--ui-primary);
+    padding: 10px 12px;
+    cursor: pointer;
+}
+.inspector-toggle[aria-expanded="false"] i { transform: rotate(180deg); }
+@media (min-width: 1121px) {
+    .inspector-hidden .agent-inspector { display: none; }
+}
+
 /* Main 3-Pane Flexbox Shell */
 .agent-console {
     display: flex;
@@ -35,7 +62,7 @@ html, body {
    LEFT PANE — Conversation Inbox
    ========================================================================== */
 .agent-inbox {
-    width: 304px;
+    width: clamp(270px, 23vw, 350px);
     flex-shrink: 0;
     height: 100%;
     display: flex;
@@ -496,7 +523,8 @@ html, body {
 }
 
 .agent-stage .chatBoxMe .chatContent a {
-    color: #93C5FD;
+    color: white;
+    text-decoration: underline;
     text-decoration: underline;
 }
 
@@ -968,6 +996,7 @@ html, body {
    TABLET (<= 1120px): Slide-Over Inspector Drawer
    ========================================================================== */
 @media (max-width: 1120px) {
+    .inspector-toggle { display: none; }
     .agent-inbox {
         width: 272px;
     }
@@ -984,6 +1013,7 @@ html, body {
         width: min(360px, 88vw);
         z-index: 60;
         box-shadow: var(--ui-shadow-lg);
+        visibility: hidden;
         transform: translateX(102%);
         transition: transform 240ms var(--ui-ease);
     }
@@ -993,6 +1023,7 @@ html, body {
     }
 
     #app.mobile-drawer-open .agent-inspector {
+        visibility: visible;
         transform: translateX(0);
     }
 
@@ -1064,6 +1095,8 @@ html, body {
         font-size: 16px !important;
         min-height: 44px !important;
     }
+
+    .composer-footer { justify-content: flex-end; }
 
     .composer-hint {
         display: none;

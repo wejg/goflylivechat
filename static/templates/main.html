@@ -11,7 +11,7 @@
     <script src="/static/cdn/jquery/3.6.0/jquery.min.js"></script>
 
     <link rel="stylesheet" href="/static/css/common.css">
-    <link rel="stylesheet" href="/static/css/ui-system.css?v=1">
+    <link rel="stylesheet" href="/static/css/ui-system.css?v=2">
     <script src="/static/js/functions.js"></script>
     <script src="/static/js/agent-session.js?v=1"></script>
     <style>
@@ -37,7 +37,7 @@
         /* Desktop Vertical Navigation Rail */
         .mainLeftMenu {
             float: none;
-            width: 78px;
+            width: 76px;
             height: 100%;
             flex-shrink: 0;
             display: flex;
@@ -55,8 +55,8 @@
             width: 42px;
             height: 42px;
             border-radius: 13px;
-            background: linear-gradient(145deg, #FFFFFF 0%, #DCE4F2 100%);
-            color: #12141A;
+            background: #fff;
+            color: var(--ui-primary);
             display: grid;
             place-items: center;
             margin-bottom: 16px;
@@ -76,7 +76,7 @@
             align-items: center;
             justify-content: center;
             gap: 4px;
-            color: rgba(255, 255, 255, 0.58);
+            color: rgba(255, 255, 255, 0.78);
             cursor: pointer;
             transition: background-color var(--ui-dur-fast) var(--ui-ease),
                         color var(--ui-dur-fast) var(--ui-ease),
@@ -216,7 +216,7 @@
 
             .menuLeftItem.active {
                 background: var(--ui-primary-soft);
-                color: var(--ui-ink);
+                color: var(--ui-primary);
                 box-shadow: none;
             }
 
@@ -260,14 +260,14 @@
 
             <div class="menuLeftItem" :class="{active: iframeUrl=='/pannel'}" role="button" tabindex="0" v-on:click="openIframeUrl('/pannel')" v-on:keyup.enter="openIframeUrl('/pannel')">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>
-                <span slot="title">首页</span>
+                <span slot="title">概览</span>
             </div>
 
             <div class="menuLeftItem" :class="{active: iframeUrl=='/chat_main'}" role="button" tabindex="0" v-on:click="openIframeUrl('/chat_main')" v-on:keyup.enter="openIframeUrl('/chat_main')">
                 <el-badge :value="haveNewMessage" :hidden="!haveNewMessage" class="item">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 </el-badge>
-                <span slot="title">聊天</span>
+                <span slot="title">接待</span>
             </div>
 
             <div style="display: none" class="menuLeftItem" v-on:click="openIframeUrl('/setting_deploy')">
@@ -286,8 +286,8 @@
             </div>
         </nav>
         <div class="mainRight">
-            <iframe ref="chatFrame" v-if="chatLoaded" v-show="iframeUrl=='/chat_main'" class="mainIframe" src="/chat_main" frameborder="0"></iframe>
-            <iframe v-if="iframeUrl!='/chat_main'" class="mainIframe" v-bind:src="iframeUrl" frameborder="0"></iframe>
+            <iframe ref="chatFrame" v-if="chatLoaded" v-show="iframeUrl=='/chat_main'" title="会话接待" class="mainIframe" src="/chat_main" frameborder="0"></iframe>
+            <iframe v-if="iframeUrl!='/chat_main'" title="工作台" class="mainIframe" v-bind:src="iframeUrl" frameborder="0"></iframe>
         </div>
     </template>
 </div>

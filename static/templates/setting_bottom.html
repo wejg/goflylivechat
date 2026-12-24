@@ -13,6 +13,10 @@
             host:getBaseUrl(),
             deployCode:"",
             kefuInfo:{},
+            settingsTab:'profile',
+            totals:{},
+            week:[],
+            peak:1,
             modifyPass:{old_pass:"", new_pass:"", confirm_new_pass:""},
             passwordSaving:false,
             creatingAgent:false,
@@ -81,7 +85,17 @@
 
             //初始化数据
             initInfo(){
-                this.getConfigList();
+                if(ACTION!=='pannel'){
+                    this.getConfigList();
+                    return;
+                }
+                this.sendAjax('/statistics','get',{},data=>{ this.totals=data; });
+                this.sendAjax('/kefu/chartStatistics','get',{},rows=>{
+                    this.week=rows.slice(0,7).reverse().map(row=>({
+                        date:row.day.slice(3), count:Number(row.num || 0)
+                    }));
+                    this.peak=Math.max(1,...this.week.map(day=>day.count));
+                });
             },
             sendAjax(url,method,params,callback,complete){
                 let _this=this;

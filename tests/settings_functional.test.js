@@ -6,9 +6,10 @@ const { test } = require('node:test');
 const html = fs.readFileSync(path.join(__dirname, '../static/templates/setting_bottom.html'), 'utf8');
 const script = html.match(/<script>\s*(var app=new Vue[\s\S]*)<\/script>/)[1];
 
-function settings() {
+function settings(action = "setting") {
     const requests = [], messages = [];
     const context = {
+        ACTION: action,
         Vue: function (options) { return Object.assign({}, options.data, options.methods); },
         getBaseUrl: () => 'https://support.example',
         localStorage: { getItem: () => 'token' },
@@ -130,4 +131,18 @@ test('saving profile never sends a password', () => {
     c.app.kefuInfo = { uid: 1, nickname: 'Agent', avator: '/static/images/4.jpg', password: 'stale-value' };
     c.app.setUser();
     assert.equal(Object.hasOwn(c.requests[0].data, 'password'), false);
+});
+
+test('overview separates team totals from seven daily agent counts including quiet days', () => {
+    const {app, requests} = settings('pannel');
+    app.initInfo();
+    assert.deepEqual(requests.map(r => r.url), ['/statistics', '/kefu/chartStatistics']);
+    requests[0].success({code:200, result:{visitors:10, message:31, session:0}});
+    const result = Array.from({length:8}, (_,i) => ({day:'26-12-'+(21-i), num:i===7?'99':''}));
+    requests[1].success({code:200, result});
+    assert.equal(app.totals.session,0);
+    assert.equal(app.peak,1);
+    assert.equal(app.week.length,7);
+    assert.equal(app.week[0].date,'12-15');
+    assert.equal(app.week[6].count,0);
 });

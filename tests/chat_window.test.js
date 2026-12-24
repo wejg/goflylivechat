@@ -83,12 +83,15 @@ test('history controls use clear labels and show loading state', () => {
     }
 });
 
-test('44px history control is included in virtual ranges and preserved reading anchors', () => {
+test('top padding and history control are included in virtual ranges and reading anchors', (t) => {
+    const getStyle=global.getComputedStyle;
+    global.getComputedStyle=()=>({paddingTop:'16px'});
+    t.after(()=>{global.getComputedStyle=getStyle;});
     const {component}=require('../static/js/chat-window.js');
     const state=Object.assign({},component.methods,{
         older:true,items:rows(1,30),_sizes:new Map(),_bottom:false,_dead:false,_settle:0,
         range:{},rows:()=>[],key:item=>String(item.id),heights(){return this.items.map(()=>80);},
-        $el:{scrollTop:844,clientTop:0,clientHeight:150,scrollHeight:3000,
+        $el:{scrollTop:860,clientTop:0,clientHeight:150,scrollHeight:3000,
             getBoundingClientRect:()=>({top:0}),querySelector:()=>({offsetHeight:44})},
         publish(){},
     });
@@ -101,7 +104,7 @@ test('44px history control is included in virtual ranges and preserved reading a
     global.requestAnimationFrame=()=>1;global.cancelAnimationFrame=()=>{};
     try {
         state.measure();
-        assert.equal(state.$el.scrollTop,1004);
+        assert.equal(state.$el.scrollTop,1020);
     } finally {global.requestAnimationFrame=raf;global.cancelAnimationFrame=caf;}
 });
 test('newer pages evict old data and remain bounded across long histories', () => {

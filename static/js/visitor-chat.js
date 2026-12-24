@@ -12,6 +12,7 @@ new Vue({
         faqMode:APP_CHAT_ENABLED,
         faqQuestions:FAQ_QUESTIONS,
         faqExpanded:true,
+        faqInitialized:false,
         faqReplyPending:false,
         faqWaitingRow:{},
         topics:['连接问题','速度慢','购买与支付','其他问题'],
@@ -66,6 +67,10 @@ new Vue({
         },
     },
     methods: {
+        toggleFaq(){
+            this.faqInitialized=true;
+            this.faqExpanded=!this.faqExpanded;
+        },
         showWarning({message}){
             clearTimeout(this._warningTimer);
             this.warning=message;
@@ -432,6 +437,10 @@ new Vue({
                     loaded=true;
                     if(latest){
                         this.historyReady=true;
+                        if(this.faqMode && !this.faqInitialized){
+                            this.faqExpanded=res.result.list.length===0;
+                            this.faqInitialized=true;
+                        }
                         this._historyThrough=res.result.list[0]?.id || 0;
                         this.loadFailed=false;
                     }
@@ -648,9 +657,6 @@ new Vue({
         },
     },
     watch:{
-        guideExpanded(expanded){
-            if(this.faqMode) this.faqExpanded=expanded;
-        },
         messageContent(){if(this.messageContent) this.messageSaved=false;this.$nextTick(this.resizeComposer);},
         msgList(){this.releaseMessagePreviews();},
         imageViewer(){this.releaseMessagePreviews();},

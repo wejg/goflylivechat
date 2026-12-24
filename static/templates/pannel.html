@@ -88,7 +88,7 @@
         margin-bottom: 2px;
     }
 
-    .guide-step span {
+    .guide-step span:not(.guide-step-num) {
         display: block;
         font-size: 12.5px;
         color: var(--ui-ink-secondary);
@@ -191,22 +191,52 @@
             padding: 14px !important;
         }
     }
+    .overview { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: center; }
+    .access-link { color: var(--ui-primary); text-decoration: none; font-weight: 600; }
+    #access { margin: 30px 0 16px; font-size: 20px; }
+    .metrics, .week { display: flex; justify-content: space-between; margin: 0; color: var(--ui-ink-secondary); }
+    .metrics dd { margin: 8px 0 0; font-size: clamp(18px,2vw,30px); font-weight: 650; color: var(--ui-ink); }
+    .metrics div { min-width: 0; overflow-wrap: anywhere; }
+    .trend { padding-left: 28px; border-left: 1px solid var(--ui-border); }
+    .week { align-items: end; min-height: 124px; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .week div { text-align: center; }
+    .week i { display: block; width: 20px; margin: 6px auto; background: #98b6fa; border-radius: 4px 4px 0 0; }
+    .week div:last-child i { background: var(--ui-primary); }
+    @media(max-width: 880px) {
+        .overview { grid-template-columns: 1fr; gap: 24px; }
+        .trend { padding: 18px 0 0; border-left: none; border-top: 1px solid var(--ui-border); }
+        .week { font-size: 11px; }
+    }
 </style>
 <div id="app" class="studio-page" v-cloak>
     <template>
         <div class="studio-container">
             <header class="studio-page-header">
                 <div>
-                    <div class="studio-page-kicker">WORKSPACE OVERVIEW</div>
-                    <h1 class="studio-page-title">快速开始</h1>
-                    <p class="studio-page-subtitle">获取独立客服聊天链接或嵌入网站悬浮窗脚本，数秒内完成部署。</p>
+                    <h1 class="studio-page-title">工作概览</h1>
+                    <p class="studio-page-subtitle">团队接待数据与客服接入工具</p>
                 </div>
-                <div class="studio-badge">
-                    <span class="studio-badge-dot"></span>
-                    <span>客服接入已就绪</span>
-                </div>
+                <a href="#access" class="access-link">接入客服 ↓</a>
             </header>
-
+            <section class="overview studio-card" aria-label="接待数据">
+                <dl class="metrics">
+                    <div><dt>累计访客</dt><dd><{totals.visitors == null ? '—' : totals.visitors}></dd></div>
+                    <div><dt>累计消息</dt><dd><{totals.message == null ? '—' : totals.message}></dd></div>
+                    <div><dt>当前会话</dt><dd><{totals.session == null ? '—' : totals.session}></dd></div>
+                </dl>
+                <div class="trend">
+                    <h2 class="studio-card-title">本账号近七天新增访客</h2>
+                    <div class="week">
+                        <div v-for="day in week" :key="day.date">
+                            <strong><{day.count}></strong>
+                            <i :style="{height:(day.count/peak*66)+'px'}"></i>
+                            <span><{day.date}></span>
+                        </div>
+                        <span v-if="!week.length">—</span>
+                    </div>
+                </div>
+            </section>
+            <h2 id="access">客服接入</h2>
             <div class="pannel-grid">
                 <section class="studio-card">
                     <div class="studio-card-head">

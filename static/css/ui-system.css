@@ -1,34 +1,34 @@
 /* ==========================================================================
    GoFly LiveChat — Studio Design System (Desktop & Mobile)
-   Aesthetic: Warm Porcelain Canvas + Deep Slate Ink + Crisp Hairline Surfaces
+   Aesthetic: GoFly Blue
    ========================================================================== */
 
 :root {
     /* Surfaces */
-    --ui-bg: #F5F5F3;
-    --ui-bg-subtle: #EFEFED;
+    --ui-bg: #F4F7FC;
+    --ui-bg-subtle: #E8EEF8;
     --ui-surface: #FFFFFF;
-    --ui-surface-muted: #F9F9F8;
+    --ui-surface-muted: #F7F9FD;
     --ui-surface-hover: #F2F3F5;
-    --ui-rail: #12141A;
+    --ui-rail: #17294B;
     --ui-rail-surface: rgba(255, 255, 255, 0.08);
-    --ui-rail-active: rgba(255, 255, 255, 0.14);
+    --ui-rail-active: #285FE1;
 
     /* Borders */
     --ui-border: rgba(15, 23, 42, 0.08);
     --ui-border-strong: rgba(15, 23, 42, 0.14);
-    --ui-border-focus: #181B22;
+    --ui-border-focus: #2359D6;
 
     /* Ink / Typography */
-    --ui-ink: #111318;
+    --ui-ink: #182942;
     --ui-ink-secondary: #525866;
-    --ui-ink-muted: #868C98;
+    --ui-ink-muted: #66748A;
     --ui-ink-inverse: #FFFFFF;
 
     /* Accents & Semantic */
-    --ui-primary: #181B22;
-    --ui-primary-hover: #2A2F3B;
-    --ui-primary-soft: rgba(24, 27, 34, 0.06);
+    --ui-primary: #2359D6;
+    --ui-primary-hover: #1745B5;
+    --ui-primary-soft: #E9F0FF;
     --ui-accent: #2563EB;
     --ui-accent-soft: #EFF4FF;
     --ui-success: #0F9D68;
@@ -46,7 +46,7 @@
     --ui-radius-xs: 6px;
     --ui-radius-sm: 10px;
     --ui-radius-md: 14px;
-    --ui-radius-lg: 20px;
+    --ui-radius-lg: 14px;
     --ui-radius-pill: 999px;
 
     /* Elevation */

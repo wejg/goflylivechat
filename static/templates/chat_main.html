@@ -11,23 +11,23 @@
     <script src="/static/cdn/element-ui/2.15.1/index.js"></script>
     <script src="/static/cdn/jquery/3.6.0/jquery.min.js"></script>
     <link rel="stylesheet" href="/static/css/common.css?v=dgftr65ujhfg2">
-    <link rel="stylesheet" href="/static/css/ui-system.css?v=1">
+    <link rel="stylesheet" href="/static/css/ui-system.css?v=2">
     <script src="/static/js/functions.js"></script>
     <script src="/static/js/agent-session.js?v=1"></script>
     <script src="/static/js/chat-socket.js?v=1"></script>
-    <script src="/static/js/chat-window.js?v=8"></script>
+    <script src="/static/js/chat-window.js?v=9"></script>
     <link rel="stylesheet" href="/static/css/chat-window.css?v=2">
     <link rel="stylesheet" href="/static/css/icon/iconfont.css?v=fgjlgfda"/>
-    <link rel="stylesheet" href="/static/css/agent-chat.css?v=2">
+    <link rel="stylesheet" href="/static/css/agent-chat.css?v=3">
 </head>
 <body>
 <div id="app" class="chatMainPage" v-cloak @click="showFaceIcon=false">
     <template>
-        <div class="agent-console">
+        <div class="agent-console" :class="{'inspector-hidden': inspectorHidden}">
             <!-- Left Pane: Visitor Inbox -->
             <aside class="agent-inbox chatLeft" aria-label="访客会话列表">
                 <div class="inbox-header">
-                    <h1 class="inbox-title">会话</h1>
+                    <h1 class="inbox-title">会话列表</h1>
                     <el-button class="inbox-read-all" type="text" icon="el-icon-check" :loading="markingAllRead" :disabled="!unreadLastMessageId" @click="markAllMessagesRead">一键已读</el-button>
                 </div>
                 <el-tabs v-model="leftTabActive" @tab-click="handleTabClick">
@@ -39,7 +39,7 @@
                             <p>当前暂无在线访客</p>
                         </div>
                         <chat-window v-else inbox :items="users" v-slot="{item}">
-                            <div :title="item.last_message" class="onlineUsers hasLastMsg" v-bind:class="{'cur': item.uid==currentGuest }" v-on:click="talkTo(item.uid,item.username)">
+                            <div :title="item.last_message" class="onlineUsers hasLastMsg" :class="{cur: item.uid===currentGuest}" :aria-current="String(item.uid===currentGuest)" v-on:click="talkTo(item.uid,item.username)">
                                 <div class="visitor-avatar-wrap">
                                     <el-badge :value="unreadVisitors[item.uid] || 0" :hidden="!unreadVisitors[item.uid]" class="item">
                                         <el-avatar :size="40" :src="item.avator"></el-avatar>
@@ -104,6 +104,11 @@
                         </div>
                     </div>
                     <div class="stage-header-actions">
+                        <button type="button" class="inspector-toggle" aria-controls="visitor-tools"
+                                :aria-expanded="String(!inspectorHidden)" @click="inspectorHidden=!inspectorHidden">
+                            <i class="el-icon-s-fold" aria-hidden="true"></i>
+                            <{inspectorHidden ? '展开详情' : '收起详情'}>
+                        </button>
                         <button type="button" class="mobile-info-btn" aria-label="打开访客信息与快捷回复">
                             <i class="el-icon-s-operation" aria-hidden="true"></i>
                             <span>详情</span>
@@ -116,7 +121,12 @@
                     <el-button v-on:click="closeVisitor(visitor.visitor_id)" size="small" type="success" plain icon="el-icon-close">结束会话</el-button>
                 </div>
 
-                <chat-window ref="messageList" class="chatBox" :items="msgList" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
+                <div class="stage-intro" v-if="!currentGuest && !msgList.length">
+                    <i class="el-icon-chat-dot-round" aria-hidden="true"></i>
+                    <strong>选择会话开始接待</strong>
+                    <span>从左侧选择在线访客，或查看最近的咨询记录</span>
+                </div>
+                <chat-window v-show="currentGuest || msgList.length" ref="messageList" class="chatBox" :items="msgList" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
                              @older="getHistoryMessage" @newer="getNewerMessages" @latest="showLatestMessages" @position="onListPosition">
                     <template slot-scope="row">
                         <div class="chat-msg-block" v-bind:class="{'chatBoxMe': row.item.is_kefu==true}">
@@ -135,7 +145,7 @@
                     </template>
                 </chat-window>
 
-                <div class="kefuFuncBox">
+                <div class="kefuFuncBox" v-show="currentGuest">
                     <div class="composer-card">
                         <div class="faceBox kefuFaceBox" v-if="showFaceIcon" @click.stop>
                             <ul class="faceBoxList">
@@ -172,7 +182,7 @@
             <div class="mobile-drawer-backdrop" aria-hidden="true"></div>
 
             <!-- Right Pane: Visitor Info & Quick Replies -->
-            <aside class="agent-inspector chatRight" aria-label="访客信息与快捷回复">
+            <aside id="visitor-tools" class="agent-inspector chatRight" aria-label="访客信息与快捷回复">
                 <div class="inspector-mobile-bar">
                     <h3>访客信息与快捷回复</h3>
                     <button type="button" class="mobile-drawer-close" aria-label="关闭抽屉">
@@ -358,6 +368,7 @@
         el: '#app',
         delimiters:["<{","}>"],
         data: {
+            inspectorHidden:false,
             visible:false,
             chatTitleType:"info",
             fullscreenLoading:true,
@@ -378,7 +389,7 @@
             messageContent:"",
             currentGuest:"",
             msgList:[],
-            chatTitle:"暂无待处理咨询",
+            chatTitle:"接待工作台",
             chatInputing:"",
             kfConfig:{
                 id : "kf_1",
@@ -747,7 +758,7 @@
             //处理当前在线用户列表
             handleOnlineUsers:function (retData) {
                 if (this.currentGuest == "") {
-                    this.chatTitle = "连接成功,等待处理中...";
+                    this.chatTitle = "接待工作台";
                 }
                 this.usersMap=[];
                 for(let i=0;i<retData.length;i++){
@@ -1010,7 +1021,7 @@
                             _this.visitor.status=r.status==1?"在线":"离线";
 
                             //_this.visitor.visitor_id=r.visitor_id;
-                            _this.chatTitle="#"+r.id+"|"+r.name;
+                            _this.chatTitle=r.name+" · #"+r.id;
                             _this.chatTitleType="success";
                             _this.visitorExtra=[];
                             if(r.extra!=""){
