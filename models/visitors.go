@@ -56,7 +56,7 @@ func FindVisitorByVistorId(visitorId string) Visitor {
 	DB.Where("visitor_id = ?", visitorId).First(&v)
 	return v
 }
-func FindVisitorsByKefuId(page uint, pagesize uint, kefuId string) []Visitor {
+func FindVisitors(page uint, pagesize uint) []Visitor {
 	if page == 0 {
 		page = 1
 	}
@@ -64,13 +64,8 @@ func FindVisitorsByKefuId(page uint, pagesize uint, kefuId string) []Visitor {
 		pagesize = 10
 	}
 	offset := (page - 1) * pagesize
-	if offset <= 0 {
-		offset = 0
-	}
 	var visitors []Visitor
-	//sql := fmt.Sprintf("select * from visitor where id>=(select id from visitor where  to_id='%s' order by updated_at desc limit %d,1) and to_id='%s' order by updated_at desc limit %d ", kefuId, offset, kefuId, pagesize)
-	//DB.Raw(sql).Scan(&visitors)
-	DB.Where("to_id=?", kefuId).Offset(offset).Limit(pagesize).Order("updated_at desc").Find(&visitors)
+	DB.Offset(offset).Limit(pagesize).Order("updated_at desc, id desc").Find(&visitors)
 	return visitors
 }
 
@@ -79,10 +74,6 @@ func FindOnlineVisitorIds() []string {
 	var ids []string
 	DB.Model(&Visitor{}).Where("status = ?", 1).Pluck("visitor_id", &ids)
 	return ids
-}
-func UpdateVisitorLastMessage(visitorId, lastMessage string) {
-	visitor := Visitor{}
-	DB.Model(&visitor).Where("visitor_id = ?", visitorId).Update("last_message", lastMessage)
 }
 func UpdateVisitorStatus(visitorId string, status uint) {
 	visitor := Visitor{}
@@ -118,13 +109,6 @@ func UpdateVisitorKefu(visitorId, fromId, kefuId string) (bool, error) {
 func CountVisitors() uint {
 	var count uint
 	DB.Model(&Visitor{}).Count(&count)
-	return count
-}
-
-// 查询条数
-func CountVisitorsByKefuId(kefuId string) uint {
-	var count uint
-	DB.Model(&Visitor{}).Where("to_id=?", kefuId).Count(&count)
 	return count
 }
 

@@ -226,3 +226,45 @@ func TestAppVisitorMappingLeaseAndCrossAccountIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExpiredCredentialPruningPreservesConversations(t *testing.T) {
+	if os.Getenv("GOFLY_TEST_DB") != "1" {
+		t.Skip("requires disposable MySQL")
+	}
+	if err := models.EnsureChatSchema(); err != nil {
+		t.Fatal(err)
+	}
+	original := models.DB
+	tx := original.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	models.DB = tx
+	defer func() { models.DB = original; tx.Rollback() }()
+	now := time.Now().Truncate(time.Second)
+	id := "prune_" + tools.Uuid()
+	user := models.User{Name: id}
+	visitor := models.Visitor{VisitorId: id, ToId: id, Name: "Guest"}
+	msg := models.Message{VisitorId: id, KefuId: id, MesType: "visitor", Status: "unread", Content: "keep"}
+	for _, item := range []interface{}{&user, &visitor, &msg} {
+		if err := tx.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, age := range []time.Duration{25 * time.Hour, 24 * time.Hour, 0, -time.Hour} {
+		row := models.AppVisitorSession{Hash: models.AppSessionHash(id + string(rune('a'+i))), VisitorID: id, AppID: "prune", UserID: id, SourceSessionID: id, ExpiresAt: now.Add(-age), VerifiedUntil: now}
+		if err := tx.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := models.PruneExpiredSessions(now); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := tx.Model(&models.AppVisitorSession{}).Where("visitor_id=?", id).Count(&left).Error; err != nil || left != 3 {
+		t.Fatalf("remaining sessions %d (%v)", left, err)
+	}
+	if models.FindUser(id).ID != user.ID || models.FindVisitorByVistorId(id).ID != visitor.ID || models.CountMessage("visitor_id=?", id) != 1 {
+		t.Fatal("cleanup touched chat data")
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -102,15 +103,12 @@ func run() {
 	router.InitViewRouter(engine)
 	router.InitApiRouter(engine)
 
-	pushCtx, stopPush := context.WithCancel(context.Background())
-	pushDone := make(chan struct{})
-	go func() { defer close(pushDone); models.RunAppPush(pushCtx) }()
-	defer func() { stopPush(); <-pushDone }()
-
-	// Background services
-	tools.NewLimitQueue()
-	ws.CleanVisitorExpire()
-	go ws.WsServerBackend()
+	background, stop := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	for _, run := range []func(context.Context){models.RunAppPush, ws.RunMaintenance} {
+		workers.Add(1)
+		go func(task func(context.Context)) { defer workers.Done(); task(background) }(run)
+	}
 
 	srv := &http.Server{
 		Addr:    baseServer,
@@ -137,8 +135,8 @@ func run() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Println("server shutdown:", err)
 	}
-	stopPush()
-	<-pushDone
+	stop()
+	workers.Wait()
 	models.CloseDB()
 	log.Println("Server stopped")
 }

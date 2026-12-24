@@ -43,74 +43,114 @@ CHAT_WIDGET.injectStyles = function() {
     style.textContent = `
         #chat-widget-button {
             position: fixed;
-            bottom: 20px;
-            right: 20px;
-            width: 60px;
-            height: 60px;
-            background-color: #1E88E5;
-            color: white;
+            bottom: 22px;
+            right: 22px;
+            width: 58px;
+            height: 58px;
+            background: #181B22;
+            color: #FFFFFF;
             border-radius: 50%;
             display: flex;
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.2);
+            box-shadow: 0 10px 28px rgba(17, 19, 24, 0.28), 0 2px 6px rgba(17, 19, 24, 0.14);
+            transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, box-shadow 180ms ease;
             z-index: 9999;
         }
-        
+
+        #chat-widget-button:hover {
+            background: #2A2F3B;
+            transform: translateY(-2px) scale(1.03);
+            box-shadow: 0 14px 34px rgba(17, 19, 24, 0.34), 0 4px 10px rgba(17, 19, 24, 0.16);
+        }
+
+        #chat-widget-button:active {
+            transform: scale(0.95);
+        }
+
         #chat-widget-button .notification-badge {
             position: absolute;
-            top: -5px;
-            right: -5px;
-            background-color: #FF5722;
-            color: white;
-            border-radius: 50%;
-            width: 20px;
-            height: 20px;
+            top: -4px;
+            right: -4px;
+            background-color: #DC2626;
+            color: #FFFFFF;
+            border: 2px solid #FFFFFF;
+            border-radius: 999px;
+            min-width: 22px;
+            height: 22px;
+            padding: 0 6px;
+            box-sizing: border-box;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 12px;
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+            font-size: 11px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
         }
-        
+
         #chat-widget-container {
             position: fixed;
-            bottom: 90px;
-            right: 20px;
-            width: 350px;
-            height: 500px;
-            background: white;
-            border-radius: 8px;
-            box-shadow: 0 5px 20px rgba(0,0,0,0.2);
+            bottom: 92px;
+            right: 22px;
+            width: 380px;
+            height: min(600px, calc(100vh - 120px));
+            background: #FFFFFF;
+            border: 1px solid rgba(15, 23, 42, 0.10);
+            border-radius: 20px;
+            box-shadow: 0 20px 56px -12px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.08);
             display: none;
             flex-direction: column;
             z-index: 9998;
             overflow: hidden;
         }
-        
+
         #chat-widget-header {
-            padding: 15px;
-            background: #1E88E5;
-            color: white;
+            padding: 14px 18px;
+            background: #14171F;
+            color: #FFFFFF;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+            font-size: 15px;
+            font-weight: 600;
+            letter-spacing: -0.01em;
             display: flex;
             align-items: center;
         }
-        
+
         #chat-widget-iframe {
             flex: 1;
             border: none;
+            background: #F4F4F1;
         }
-        
+
         .close-button {
             margin-left: auto;
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             cursor: pointer;
             font-size: 20px;
+            line-height: 1;
+            color: rgba(255, 255, 255, 0.72);
+            transition: background-color 150ms ease, color 150ms ease;
         }
+
+        .close-button:hover {
+            background: rgba(255, 255, 255, 0.12);
+            color: #FFFFFF;
+        }
+
         @media (max-width: 800px) {
           #chat-widget-container {
             width: 100% !important;
+            height: 82dvh !important;
             right: 0 !important;
-            bottom: 80px !important;
+            bottom: 0 !important;
+            border-radius: 20px 20px 0 0 !important;
           }
         }
     `;

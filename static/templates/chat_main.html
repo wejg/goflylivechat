@@ -1,194 +1,227 @@
+<!doctype html>
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="description" content="">
     <meta name="author" content="">
-    <title>GOFLY - 客服管理后台</title>
+    <title>GOFLY</title>
     <link rel="stylesheet" href="/static/cdn/element-ui/2.15.1/theme-chalk/index.min.css">
     <script src="/static/cdn/vue/2.6.11/vue.min.js"></script>
     <script src="/static/cdn/element-ui/2.15.1/index.js"></script>
     <script src="/static/cdn/jquery/3.6.0/jquery.min.js"></script>
     <link rel="stylesheet" href="/static/css/common.css?v=dgftr65ujhfg2">
+    <link rel="stylesheet" href="/static/css/ui-system.css?v=1">
     <script src="/static/js/functions.js"></script>
-    <script src="/static/js/reconnecting-websocket.min.js"></script>
-    <script src="/static/js/chat-window.js?v=4"></script>
+    <script src="/static/js/agent-session.js?v=1"></script>
+    <script src="/static/js/chat-socket.js?v=1"></script>
+    <script src="/static/js/chat-window.js?v=8"></script>
     <link rel="stylesheet" href="/static/css/chat-window.css?v=2">
     <link rel="stylesheet" href="/static/css/icon/iconfont.css?v=fgjlgfda"/>
-    <style>
-        html, body {overflow:hidden;height: 100%;padding: 0;margin: 0;background-color: #f5f5f5;}
-        .el-row{width:100%}
-        .chatLeft{height:100%;margin-left: 4px;overflow:auto;}
-        .chatBgContext .el-row{margin-bottom: 5px;}
-        .chatBgContext{position: relative;height: 100%;width: 100%;}
-        .chatUser{
-            line-height: 24px;
-            font-size: 12px;
-            white-space: nowrap;
-            color: #999;
-        }
-
-        .chatBoxMe .el-col-3{float: right;text-align: right;}
-        .chatBoxMe .chatUser{text-align: right}
-        .chatBox{width: 100%;height:calc(100% - 170px);;overflow-y: auto;overflow-x: hidden;}
-        .chatTime{text-align: center;color: #bbb;margin: 5px 0;font-size: 12px;}
-    </style>
+    <link rel="stylesheet" href="/static/css/agent-chat.css?v=2">
 </head>
 <body>
-<div id="app" class="chatMainPage" @click="showFaceIcon=false">
+<div id="app" class="chatMainPage" v-cloak @click="showFaceIcon=false">
     <template>
-        <el-row>
-            <el-col :span="5">
-                <div class="chatBg chatLeft">
-                    <div style="padding:0 12px;text-align:right">
-                        <el-button type="text" icon="el-icon-check" :loading="markingAllRead" :disabled="!unreadLastMessageId" @click="markAllMessagesRead">一键已读</el-button>
-                    </div>
-                    <el-tabs v-model="leftTabActive" @tab-click="handleTabClick">
-                        <el-tab-pane label="在线访客" name="first">
-                            <el-row v-for="item in users" :key="item.uid" class="">
-                                <div :title="item.last_message" style="cursor:pointer" class="onlineUsers hasLastMsg" v-bind:class="{'cur': item.uid==currentGuest }" v-on:click="talkTo(item.uid,item.username)">
-                                    <el-col :span="4">
-                                        <el-badge :value="unreadVisitors[item.uid] || 0" :hidden="!unreadVisitors[item.uid]" class="item">
-                                            <el-avatar :size="40" :src="item.avator"></el-avatar>
-                                        </el-badge>
-                                    </el-col>
-                                    <el-col :span="16">
-                                        <div style="height:20px;overflow: hidden"><{item.username}></div>
-                                        <div class="lastNewMsg"><{item.last_message}></div>
-                                    </el-col>
+        <div class="agent-console">
+            <!-- Left Pane: Visitor Inbox -->
+            <aside class="agent-inbox chatLeft" aria-label="访客会话列表">
+                <div class="inbox-header">
+                    <h1 class="inbox-title">会话</h1>
+                    <el-button class="inbox-read-all" type="text" icon="el-icon-check" :loading="markingAllRead" :disabled="!unreadLastMessageId" @click="markAllMessagesRead">一键已读</el-button>
+                </div>
+                <el-tabs v-model="leftTabActive" @tab-click="handleTabClick">
+                    <el-tab-pane label="在线访客" name="first" class="online-pane">
+                        <div v-if="!users.length" class="inbox-empty">
+                            <div class="inbox-empty-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                            </div>
+                            <p>当前暂无在线访客</p>
+                        </div>
+                        <chat-window v-else inbox :items="users" v-slot="{item}">
+                            <div :title="item.last_message" class="onlineUsers hasLastMsg" v-bind:class="{'cur': item.uid==currentGuest }" v-on:click="talkTo(item.uid,item.username)">
+                                <div class="visitor-avatar-wrap">
+                                    <el-badge :value="unreadVisitors[item.uid] || 0" :hidden="!unreadVisitors[item.uid]" class="item">
+                                        <el-avatar :size="40" :src="item.avator"></el-avatar>
+                                    </el-badge>
+                                    <span class="visitor-online-dot" aria-hidden="true"></span>
                                 </div>
-                            </el-row>
-                        </el-tab-pane>
-                        <el-tab-pane label="最近访客" name="second">
-                            <el-row v-for="item in visitors" :key="item.visitor_id" class="">
-                                <div style="cursor:pointer" class="onlineUsers" v-bind:class="{'cur': item.visitor_id==currentGuest }" v-on:click="talkTo(item.visitor_id,item.name)">
-                                    <el-col :span="4">
-                                        <el-badge :value="unreadVisitors[item.visitor_id] || 0" :hidden="!unreadVisitors[item.visitor_id]" class="item">
-                                            <el-avatar :size="40" :src="item.avator"></el-avatar>
-                                        </el-badge>
-                                    </el-col>
-                                    <el-col style="height:40px;overflow: hidden" :span="16">
-                                        <div style="height:20px;overflow: hidden"><{item.name}></div>
-                                        <div class="lastNewMsg"><{item.last_message}></div>
-                                    </el-col>
+                                <div class="visitor-item-body">
+                                    <div class="visitor-item-name"><{item.username}></div>
+                                    <div class="lastNewMsg"><{item.last_message || '已接入会话'}></div>
                                 </div>
-                            </el-row>
+                            </div>
+                        </chat-window>
+                    </el-tab-pane>
+                    <el-tab-pane label="最近访客" name="second">
+                        <div v-if="!visitors.length" class="inbox-empty">
+                            <div class="inbox-empty-icon">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                            </div>
+                            <p>暂无最近访客记录</p>
+                        </div>
+                        <div v-for="item in visitors" :key="item.visitor_id">
+                            <div class="onlineUsers" v-bind:class="{'cur': item.visitor_id==currentGuest }" v-on:click="talkTo(item.visitor_id,item.name)">
+                                <div class="visitor-avatar-wrap">
+                                    <el-badge :value="unreadVisitors[item.visitor_id] || 0" :hidden="!unreadVisitors[item.visitor_id]" class="item">
+                                        <el-avatar :size="40" :src="item.avator"></el-avatar>
+                                    </el-badge>
+                                    <span v-if="item.status==1" class="visitor-online-dot" aria-hidden="true"></span>
+                                </div>
+                                <div class="visitor-item-body">
+                                    <div class="visitor-item-name"><{item.name}></div>
+                                    <div class="lastNewMsg"><{item.last_message || '暂无最新消息'}></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="inbox-pagination" v-show="visitorCount>visitorPageSize">
                             <el-pagination
-                                    v-show="visitorCount>visitorPageSize"
                                     background
+                                    small
                                     @current-change="visitorPage"
                                     :current-page="visitorCurrentPage"
                                     layout="prev,pager, next"
                                     :page-size="visitorPageSize"
                                     :total="visitorCount">
                             </el-pagination>
-                        </el-tab-pane>
-                    </el-tabs>
-                </div>
-            </el-col>
+                        </div>
+                    </el-tab-pane>
+                </el-tabs>
+            </aside>
 
-            <el-col :span="13">
-                <div class="kefuMainBg chatBgContext">
-                    <el-alert
-                            :closable="false"
-                            :type="chatTitleType"
-                            show-icon
-                            :title="chatTitle+chatInputing">
-                    </el-alert>
-
-                    <div class="kefuFuncBtns" v-if="visitor.visitor_id" style="display: none">
-                        <el-button v-on:click="getMesssagesByVisitorId(visitor.visitor_id,true)" size="small" type="success" plain icon="el-icon-user">加载全部</el-button>
-                        <el-button v-on:click="transKefu" size="small" type="success" plain icon="el-icon-position">转接</el-button>
-                        <el-button v-on:click="closeVisitor(visitor.visitor_id)" size="small" type="success" plain icon="el-icon-close">结束会话</el-button>
+            <!-- Center Pane: Conversation Stage -->
+            <main class="agent-stage kefuMainBg chatBgContext">
+                <header class="stage-header">
+                    <div class="stage-header-left">
+                        <button type="button" class="mobile-back-btn" aria-label="返回会话列表">
+                            <i class="el-icon-arrow-left" aria-hidden="true"></i>
+                            <span>列表</span>
+                        </button>
+                        <span class="stage-status-dot" :class="{'is-active': chatTitleType==='success'}" aria-hidden="true"></span>
+                        <div class="stage-title-group">
+                            <h2 class="stage-title"><{chatTitle}></h2>
+                            <span v-if="chatInputing" class="stage-typing"><{chatInputing}></span>
+                        </div>
                     </div>
+                    <div class="stage-header-actions">
+                        <button type="button" class="mobile-info-btn" aria-label="打开访客信息与快捷回复">
+                            <i class="el-icon-s-operation" aria-hidden="true"></i>
+                            <span>详情</span>
+                        </button>
+                    </div>
+                </header>
 
-            <chat-window ref="messageList" class="chatBox" :items="msgList" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
-                         @older="getHistoryMessage" @newer="getNewerMessages" @latest="showLatestMessages" @position="onListPosition">
-                <template slot-scope="row">
-                        <el-row :gutter="2" v-bind:class="{'chatBoxMe': row.item.is_kefu==true}">
-                            <div class="chatTime"><{messageTime(row.item)}></div>
+                <div class="kefuFuncBtns" v-if="visitor.visitor_id" style="display: none">
+                    <el-button v-on:click="resetConversation()" size="small" type="success" plain icon="el-icon-user">加载全部</el-button>
+                    <el-button v-on:click="closeVisitor(visitor.visitor_id)" size="small" type="success" plain icon="el-icon-close">结束会话</el-button>
+                </div>
+
+                <chat-window ref="messageList" class="chatBox" :items="msgList" :older="showLoadMore" :newer="hasNewer" :loading="historyLoading"
+                             @older="getHistoryMessage" @newer="getNewerMessages" @latest="showLatestMessages" @position="onListPosition">
+                    <template slot-scope="row">
+                        <div class="chat-msg-block" v-bind:class="{'chatBoxMe': row.item.is_kefu==true}">
+                            <div class="chatTime" v-if="messageTime(row.item)"><{messageTime(row.item)}></div>
                             <div class="chatRow">
-                                <el-avatar v-if="row.item.is_kefu==false" class="chatRowAvator" :size="48" :src="row.item.avator"></el-avatar>
+                                <el-avatar v-if="row.item.is_kefu==false" class="chatRowAvator" :size="36" :src="row.item.avator"></el-avatar>
                                 <div class="chatMsgContent">
                                     <div class="chatUser"><{messageName(row.item)}></div>
                                     <div class="chatContent" v-html="row.item.content"></div>
+                                    <small class="msg-status-sending" v-if="row.item.sending" role="status">发送中…</small>
+                                    <button class="msg-retry-btn" v-if="row.item.failed" type="button" :disabled="sendDisabled" @click="sendReply(row.item)">发送失败，点击重试</button>
                                 </div>
-                                <el-avatar v-if="row.item.is_kefu==true" class="chatRowAvator" :size="48" :src="row.item.avator"></el-avatar>
+                                <el-avatar v-if="row.item.is_kefu==true" class="chatRowAvator" :size="36" :src="row.item.avator"></el-avatar>
                             </div>
-                        </el-row>
-                </template>
-            </chat-window>
+                        </div>
+                    </template>
+                </chat-window>
 
-                    <div class="kefuFuncBox">
+                <div class="kefuFuncBox">
+                    <div class="composer-card">
+                        <div class="faceBox kefuFaceBox" v-if="showFaceIcon" @click.stop>
+                            <ul class="faceBoxList">
+                                <li v-on:click="faceIconClick(i)" class="faceIcon" v-for="(v,i) in face" :title="v.name"><img :src="v.path" :alt="v.name"></li>
+                            </ul>
+                        </div>
+
+                        <input hidden type="file" ref="imagePicker" accept="image/gif,image/jpeg,image/jpg,image/png" @change="pickUpload($event,true)">
+                        <input hidden type="file" ref="filePicker" @change="pickUpload($event,false)">
                         <div class="iconBtnsBox">
-                            <div class="faceBox kefuFaceBox" v-show="showFaceIcon">
-                                <ul class="faceBoxList">
-                                    <li v-on:click="faceIconClick(i)" class="faceIcon" v-for="(v,i) in face" :title="v.name"><img :src=v.path></li>
-                                </ul>
-                                <div class="clear"></div>
-                            </div>
-
                             <el-tooltip content="发送表情" placement="top">
-                                <div class="iconBtn iconfont icon-xiaolian" style="font-size: 24px;" @click.stop="showFaceIcon==true?showFaceIcon=false:showFaceIcon=true"></div>
+                                <div class="iconBtn iconfont icon-xiaolian" role="button" tabindex="0" aria-label="发送表情" @click.stop="showFaceIcon==true?showFaceIcon=false:showFaceIcon=true"></div>
                             </el-tooltip>
 
                             <el-tooltip content="上传图片" placement="top">
-                                <div class="iconBtn el-icon-picture" id="uploadImg" v-on:click="uploadImg('/uploadimg')" style="font-size: 24px;"></div>
+                                <div class="iconBtn el-icon-picture" id="uploadImg" role="button" tabindex="0" aria-label="上传图片" @click="!sendDisabled && $refs.imagePicker.click()" @keydown.enter.prevent="$event.target.click()" @keydown.space.prevent="$event.target.click()" :aria-disabled="String(sendDisabled)"></div>
                             </el-tooltip>
 
                             <el-tooltip content="上传文件" placement="top">
-                                <div class="iconBtn el-icon-upload" id="uploadFile" v-on:click="uploadFile('/uploadfile')" style="font-size: 26px;"></div>
+                                <div class="iconBtn el-icon-upload" id="uploadFile" role="button" tabindex="0" aria-label="上传文件" @click="!sendDisabled && $refs.filePicker.click()" @keydown.enter.prevent="$event.target.click()" @keydown.space.prevent="$event.target.click()" :aria-disabled="String(sendDisabled)"></div>
                             </el-tooltip>
                         </div>
 
-                        <div class="clear"></div>
-                        <el-button class="kefuSendBtn" :disabled="sendDisabled" size="mini" type="primary" v-on:click="chatToUser">发送</el-button>
-                        <el-input type="textarea" :autosize="{ minRows: 8, maxRows: 12}" class="chatArea" v-model="messageContent" v-on:keyup.enter.native="chatToUser" placeholder="请输入消息"></el-input>
+                        <el-input type="textarea" :autosize="{ minRows: 3, maxRows: 6}" class="chatArea" v-model="messageContent" v-on:keyup.enter.native="chatToUser" placeholder="输入回复内容，支持直接粘贴图片…"></el-input>
+
+                        <div class="composer-footer">
+                            <span class="composer-hint">按 Enter 发送 · 支持 Ctrl/Cmd+V 粘贴截图</span>
+                            <el-button class="kefuSendBtn" :disabled="sendDisabled" size="mini" type="primary" v-on:click="chatToUser">发送</el-button>
+                        </div>
                     </div>
                 </div>
-            </el-col>
+            </main>
 
-            <el-col :span="6" class="chatRight">
-                <div class="chatBg">
+            <div class="mobile-drawer-backdrop" aria-hidden="true"></div>
+
+            <!-- Right Pane: Visitor Info & Quick Replies -->
+            <aside class="agent-inspector chatRight" aria-label="访客信息与快捷回复">
+                <div class="inspector-mobile-bar">
+                    <h3>访客信息与快捷回复</h3>
+                    <button type="button" class="mobile-drawer-close" aria-label="关闭抽屉">
+                        <i class="el-icon-close" aria-hidden="true"></i>
+                    </button>
+                </div>
+
+                <div class="inspector-top">
                     <el-tabs v-model="rightTabActive" @tab-click="handleTabClick">
                         <el-tab-pane label="访客信息" name="visitorInfo">
+                            <div v-if="!visitor.visitor_id" class="inspector-empty">选择一位访客后查看上下文信息</div>
                             <el-menu class="visitorInfo" v-show="visitor.visitor_id">
-                                <el-button type="text" @click="visitorInfoExpanded = !visitorInfoExpanded"
+                                <el-button class="visitor-toggle-btn" type="text" @click="visitorInfoExpanded = !visitorInfoExpanded"
                                            :aria-expanded="String(visitorInfoExpanded)" aria-controls="visitor-info-details">
-                                    <{visitorInfoExpanded ? '收起访客信息' : '展开访客信息'}>
+                                    <span><{visitorInfoExpanded ? '收起访客信息' : '展开访客信息'}></span>
                                     <i :class="visitorInfoExpanded ? 'el-icon-arrow-up' : 'el-icon-arrow-down'"></i>
                                 </el-button>
-                                <div id="visitor-info-details" v-show="visitorInfoExpanded">
+                                <div id="visitor-info-details" class="visitor-meta-list" v-show="visitorInfoExpanded">
                                     <el-tooltip content="点击加入黑名单" placement="left">
-                                        <el-menu-item v-on:click="addIpblack(visitor.client_ip || visitor.source_ip)" title="点击加入黑名单" style="padding-left:2px;color: #666;">
+                                        <el-menu-item v-on:click="addIpblack(visitor.client_ip || visitor.source_ip)" title="点击加入黑名单">
                                             <i class="el-icon-user"></i>
                                             <span slot="title">IP: <{visitor.client_ip || visitor.source_ip}></span>
                                         </el-menu-item>
                                     </el-tooltip>
 
-                                    <el-menu-item v-on:click="openUrl('https://www.baidu.com/s?wd='+visitor.client_ip)" style="padding-left:2px;color: #666;">
+                                    <el-menu-item v-on:click="openUrl('https://www.baidu.com/s?wd='+visitor.client_ip)">
                                         <i class="el-icon-map-location"></i>
-                                        <span slot="title">位置： <{visitor.city}></span>
+                                        <span slot="title">位置：<{visitor.city}></span>
                                     </el-menu-item>
 
-                                    <el-menu-item style="padding-left:2px;color: #666;">
+                                    <el-menu-item>
                                         <i class="el-icon-time"></i>
-                                        <span slot="title">首次访问： <{visitor.created_at}></span>
+                                        <span slot="title">首次访问：<{visitor.created_at}></span>
                                     </el-menu-item>
 
-                                    <el-menu-item style="padding-left:2px;color: #666;">
+                                    <el-menu-item>
                                         <i class="el-icon-time"></i>
-                                        <span slot="title">最后活跃： <{visitor.updated_at}></span>
+                                        <span slot="title">最后活跃：<{visitor.updated_at}></span>
                                     </el-menu-item>
 
                                     <el-tooltip :content="visitor.refer" placement="left">
-                                        <el-menu-item style="padding-left:2px;color: #666;">
+                                        <el-menu-item>
                                             <i class="el-icon-guide"></i>
-                                            <span slot="title">来源： <{visitor.refer}></span>
+                                            <span slot="title">来源：<{visitor.refer}></span>
                                         </el-menu-item>
                                     </el-tooltip>
 
                                     <el-tooltip v-for="v in visitorExtra" :key="v.key" :content="String(v.val)" placement="left">
-                                        <el-menu-item style="padding-left:2px;color: #666;">
+                                        <el-menu-item>
                                             <i class="el-icon-paperclip"></i>
                                             <span slot="title"><{v.key}>: <{v.val}></span>
                                         </el-menu-item>
@@ -198,38 +231,47 @@
                         </el-tab-pane>
 
                         <el-tab-pane label="黑名单" name="blackList">
-                            <el-row v-for="item in ipBlacks" :key="item.id" class="">
+                            <div v-if="!ipBlacks.length" class="inspector-empty">暂无黑名单 IP</div>
+                            <div v-for="item in ipBlacks" :key="item.id">
                                 <el-tooltip content="点击移除" placement="left">
-                                    <div v-on:click="delIpblack(item.ip)" style="cursor:pointer" class="onlineUsers imgGray">
-                                        <{item.ip}>
+                                    <div v-on:click="delIpblack(item.ip)" class="blacklist-item">
+                                        <span><{item.ip}></span>
+                                        <i class="el-icon-delete" aria-hidden="true"></i>
                                     </div>
                                 </el-tooltip>
-                            </el-row>
+                            </div>
                         </el-tab-pane>
                     </el-tabs>
                 </div>
 
                 <div class="replyBox">
-                    <div class="chatRightTitle">快捷回复
+                    <div class="chatRightTitle">
+                        <span>快捷回复</span>
                         <a href="javascript:void(0);" @click="replyGroupDialog = true">+ 添加分组</a>
                     </div>
 
-                    <el-input placeholder="搜索快捷回复..." v-model="replySearch" class="replySearch" @keyup.enter="searchReply">
-                        <el-button slot="append" icon="el-icon-search" @click="searchReply"></el-button>
-                    </el-input>
+                    <div class="reply-search-wrap">
+                        <el-input placeholder="搜索快捷回复..." v-model="replySearch" class="replySearch" @keyup.enter.native="searchReply">
+                            <el-button slot="append" icon="el-icon-search" @click="searchReply"></el-button>
+                        </el-input>
+                    </div>
 
                     <div class="replyContent">
-                        <el-collapse v-show="replySearchList" v-model="replySearchListActive">
+                        <el-collapse v-show="replySearchList && replySearchList.length" v-model="replySearchListActive">
                             <el-collapse-item v-for="reply in replySearchList" :key="reply.group_id" :title="reply.group_name" :name="reply.group_id">
                                 <template slot="title">
                                     <i class="el-icon-folder"></i>&nbsp;<{reply.group_name}>
                                 </template>
                                 <div class="replyItem" @click="messageContent=item.item_content" v-for="item in reply.items">
-                                    <{item.item_content}> &nbsp;&nbsp;
-                                    <el-button @click="deleteReplyContent(item.item_id)" type="text">删除</el-button>
+                                    <span class="replyItemTitle"><{item.item_content}></span>
+                                    <span class="replyItemActions">
+                                        <el-button @click.stop="deleteReplyContent(item.item_id)" type="text">删除</el-button>
+                                    </span>
                                 </div>
-                                <el-button @click="replyContentDialog=true;groupName=reply.group_name;groupId=reply.group_id" type="text">+ 添加回复</el-button>
-                                <el-button @click="deleteReplyGroup(reply.group_id)" type="text">- 删除分组</el-button>
+                                <div class="replyGroupActions">
+                                    <el-button @click="replyContentDialog=true;groupName=reply.group_name;groupId=reply.group_id" type="text">+ 添加回复</el-button>
+                                    <el-button @click="deleteReplyGroup(reply.group_id)" type="text">- 删除分组</el-button>
+                                </div>
                             </el-collapse-item>
                         </el-collapse>
 
@@ -239,30 +281,34 @@
                                     <i class="el-icon-s-order"></i>&nbsp;<{reply.group_name}>
                                 </template>
                                 <div class="replyItem" @click="messageContent=item.item_content" v-for="item in reply.items">
-                                    <el-popover placement="left" width="300" trigger="hover">
+                                    <el-popover placement="left" width="280" trigger="hover">
                                         <div v-html="replaceContent(item.item_content)"></div>
                                         <div class="replyItemTitle" slot="reference">
                                             <i class="header-icon el-icon-document"></i> <{item.item_name}>
                                         </div>
                                     </el-popover>
-                                    <el-button @click="editReplyContent('no',item.item_id,item.item_name,item.item_content)" type="text">编辑</el-button>
-                                    <el-button @click="deleteReplyContent(item.item_id)" type="text">删除</el-button>
+                                    <span class="replyItemActions">
+                                        <el-button @click.stop="editReplyContent('no',item.item_id,item.item_name,item.item_content)" type="text">编辑</el-button>
+                                        <el-button @click.stop="deleteReplyContent(item.item_id)" type="text">删除</el-button>
+                                    </span>
                                 </div>
-                                <el-button @click="replyContentDialog=true;groupName=reply.group_name;groupId=reply.group_id" type="text">+ 添加回复</el-button>
-                                <el-popover placement="top" width="100" v-model="visible">
-                                    <p>确认删除？</p>
-                                    <div style="text-align: right; margin: 0">
-                                        <el-button size="mini" type="text" @click="visible = false">取消</el-button>
-                                        <el-button type="primary" size="mini" @click="visible = false;deleteReplyGroup(reply.group_id)">确认</el-button>
-                                    </div>
-                                    <el-button slot="reference" type="text">- 删除分组</el-button>
-                                </el-popover>
+                                <div class="replyGroupActions">
+                                    <el-button @click="replyContentDialog=true;groupName=reply.group_name;groupId=reply.group_id" type="text">+ 添加回复</el-button>
+                                    <el-popover placement="top" width="140" v-model="visible">
+                                        <p style="margin:0 0 10px;font-size:13px">确认删除该分组？</p>
+                                        <div style="text-align: right; margin: 0">
+                                            <el-button size="mini" type="text" @click="visible = false">取消</el-button>
+                                            <el-button type="primary" size="mini" @click="visible = false;deleteReplyGroup(reply.group_id)">确认</el-button>
+                                        </div>
+                                        <el-button slot="reference" type="text">- 删除分组</el-button>
+                                    </el-popover>
+                                </div>
                             </el-collapse-item>
                         </el-collapse>
                     </div>
                 </div>
-            </el-col>
-        </el-row>
+            </aside>
+        </div>
 
         <!-- Image Preview -->
         <div id="bigPic" class="bigPic">
@@ -277,47 +323,31 @@
             <source id="chatMessageSendAudioSource" src="/static/images/sent.ogg" type="audio/mpeg" />
         </audio>
 
-        <!-- Transfer Dialog -->
-        <el-dialog title="转接会话" :visible.sync="transKefuDialog" width="30%" top="0">
-            <el-table :data="otherKefus" style="width: 100%">
-                <el-table-column prop="nickname" label="客服"></el-table-column>
-                <el-table-column prop="status" label="操作">
-                    <template slot-scope="scope">
-                        <el-tag v-show="scope.row.status=='offline'" disable-transitions>离线</el-tag>
-                        <el-button v-show="scope.row.status=='online'" type="primary" @click="transKefuVisitor(scope.row.name,visitor.visitor_id)">转接</el-button>
-                    </template>
-                </el-table-column>
-            </el-table>
-            <span slot="footer" class="dialog-footer">
-                <el-button @click="transKefuDialog = false">取消</el-button>
-            </span>
-        </el-dialog>
-
         <!-- Reply Group Dialog -->
-        <el-dialog title="添加分组" :visible.sync="replyGroupDialog" width="30%" top="0">
-            <el-input v-model="groupName"></el-input>
+        <el-dialog title="添加分组" :visible.sync="replyGroupDialog" width="400px">
+            <el-input v-model="groupName" placeholder="请输入分组名称"></el-input>
             <span slot="footer" class="dialog-footer">
-                <el-button @click="addReplyGroup">保存</el-button>
                 <el-button @click="replyGroupDialog = false">取消</el-button>
+                <el-button type="primary" @click="addReplyGroup">保存</el-button>
             </span>
         </el-dialog>
 
         <!-- Reply 内容 Dialogs -->
-        <el-dialog title="添加快捷回复" :visible.sync="replyContentDialog" width="30%" top="0">
-            <el-input style="margin-bottom: 10px;" placeholder="关键词" v-model="replyTitle"></el-input>
-            <el-input placeholder="内容" type="textarea" v-model="replyContent"></el-input>
+        <el-dialog title="添加快捷回复" :visible.sync="replyContentDialog" width="440px">
+            <el-input style="margin-bottom: 12px;" placeholder="关键词" v-model="replyTitle"></el-input>
+            <el-input placeholder="回复内容" type="textarea" :rows="4" v-model="replyContent"></el-input>
             <span slot="footer" class="dialog-footer">
-                <el-button @click="addReplyContent">保存</el-button>
                 <el-button @click="replyContentDialog = false">取消</el-button>
+                <el-button type="primary" @click="addReplyContent">保存</el-button>
             </span>
         </el-dialog>
 
-        <el-dialog title="编辑快捷回复" :visible.sync="editReplyContentDialog" width="30%" top="0">
-            <el-input style="margin-bottom: 10px;" placeholder="关键词" v-model="replyTitle"></el-input>
-            <el-input placeholder="内容" type="textarea" v-model="replyContent"></el-input>
+        <el-dialog title="编辑快捷回复" :visible.sync="editReplyContentDialog" width="440px">
+            <el-input style="margin-bottom: 12px;" placeholder="关键词" v-model="replyTitle"></el-input>
+            <el-input placeholder="回复内容" type="textarea" :rows="4" v-model="replyContent"></el-input>
             <span slot="footer" class="dialog-footer">
-                <el-button @click="editReplyContent('yes')">保存</el-button>
                 <el-button @click="editReplyContentDialog = false">取消</el-button>
+                <el-button type="primary" @click="editReplyContent('yes')">保存</el-button>
             </span>
         </el-dialog>
     </template>
@@ -335,12 +365,12 @@
             rightTabActive:"visitorInfo",
             users:[],
             unreadVisitors:{},
-            unreadRequest:0,
+            unreadVersion:0,
+            unreadLoading:false,
+            unreadQueued:false,
             unreadLastMessageId:0,
             markingAllRead:false,
             usersMap:[],
-            server:getWsBaseUrl()+"/ws_kefu?token="+localStorage.getItem("token"),
-            //server:getWsBaseUrl()+"/chat_server",
             socket:null,
             pingTimer:null,
             onlineTimer:null,
@@ -372,8 +402,6 @@
             visitorCurrentPage:1,
             visitorPageSize:20,
             face:[],
-            transKefuDialog:false,
-            otherKefus:[],
             replyGroupDialog:false,
             replyContentDialog:false,
             editReplyContentDialog:false,
@@ -387,7 +415,10 @@
             replyContent:"",
             replyTitle:"",
             ipBlacks:[],
-            sendDisabled:false,
+            uploadingTo:"",
+            outbox:[],
+            drafts:new Map(),
+            readThrough:0,
             showFaceIcon:false,
             showLoadMore:false,
             historyRequest:0,
@@ -401,6 +432,12 @@
                 page:1,
                 pagesize:15,
                 list:[],
+            },
+        },
+        computed: {
+            sendDisabled(){
+                return !!this.uploadingTo && this.uploadingTo===this.currentGuest ||
+                    this.outbox.some(item=>item.visitor_id===this.currentGuest && item.sending);
             },
         },
         methods: {
@@ -421,22 +458,10 @@
                 mes.data = this.kfConfig;
                 this.socket.send(JSON.stringify(mes));
             },
-            sortMessages(){
-                const pending=this.msgList.filter(message=>message.sending);
-                const messages=this.msgList.filter(message=>!message.sending);
-                const persisted=messages.filter(message=>message.id).sort((a,b)=>a.id-b.id);
-                let index=0;
-                this.msgList=messages.map(message=>message.id ? persisted[index++] : message).concat(pending);
-            },
-            trimMessages(direction){
-                const cache=ChatWindow.retain(this.msgList,direction || 'newer');
-                this.msgList=cache.items;
-                if(cache.older){this.showLoadMore=true;}
-                if(cache.newer){
-                    this.hasNewer=true;
-                    const saved=this.msgList.filter(message=>message.id && !message.sending);
-                    if(saved.length){this.newerCursor=Math.min(saved[saved.length-1].id,this.newerCursor || Infinity);}
-                }
+            ...ChatWindow.historyMethods,
+            formatHistoryItem(item){
+                item.name=item.is_kefu ? item.kefu_name : item.visitor_name;
+                item.content=replaceContent(item.content);
             },
             onListPosition(position){
                 this.listAtBottom=position.bottom;
@@ -447,43 +472,61 @@
                     }
                 }
             },
-            getNewerMessages(){if(this.newerCursor===0){this.showLatestMessages();}else{this.getHistoryMessage('newer');}},
-            showLatestMessages(){
-                this.messages.page=1;
-                this.historyLoading=false;
-                this.listAtBottom=true;
-                this.getHistoryMessage();
-            },
             //心跳
             ping(){
                 let _this=this;
                 let mes = {type:"ping", data:""};
                 if(this.pingTimer){ clearInterval(this.pingTimer); }
                 if(this.onlineTimer){ clearInterval(this.onlineTimer); }
+                let ticks=0;
                 this.pingTimer=setInterval(function () {
                     if(_this.socket && _this.socket.readyState === WebSocket.OPEN){
                         _this.socket.send(JSON.stringify(mes));
                     }
-                    _this.getUnreadMessages();
+                    if(++ticks%3===0) _this.getUnreadMessages();
                 },20000);
                 this.onlineTimer=setInterval(function(){
                     _this.getOnlineVisitors();
                 },120000);
             },
             //初始化websocket
+            socketURL(){
+                return getWsBaseUrl()+"/ws_kefu?token="+encodeURIComponent(localStorage.getItem("token") || "");
+            },
+            refreshSocketURL(event){
+                if(event.type==="storage" && event.key!=="token") return;
+                if(!this.socket) return;
+                if(!localStorage.getItem("token")){this.socket.close();return;}
+                this.socket.url=this.socketURL();
+            },
             initConn() {
-                let socket = new ReconnectingWebSocket(this.server);//创建Socket实例
-                this.socket = socket
+                if(this.socket) this.socket.close();
+                this.socket = new ChatSocket(this.socketURL());
                 this.socket.onmessage = (event) => this.OnMessage(event);
                 this.socket.onopen = () => this.OnOpen();
+                // A slow handshake should not hide the inbox while HTTP works.
+                clearTimeout(this._inboxTimer);
+                this._inboxTimer=setTimeout(()=>{
+                    this.getOnlineVisitors();
+                    this.getUnreadMessages();
+                },1500);
             },
             OnOpen() {
+                clearTimeout(this._inboxTimer);
                 this.sendKefuOnline();
+                this.getOnlineVisitors();
                 this.getUnreadMessages();
+                if(this.currentGuest){
+                    if(this.listAtBottom && !this.hasNewer) this.showLatestMessages();
+                    else {this.hasNewer=true;this.newerVersion++;}
+                }
             },
             OnMessage(e) {
                 const redata = JSON.parse(e.data);
                 switch (redata.type){
+                    case "teamRead":
+                        this.getUnreadMessages(true);
+                        return;
                     case "close":
                         this.socket.close();
                         this.$alert('客服在其他地方登录，当前登录状态退出', '通知', {
@@ -531,24 +574,27 @@
                     let _this=this;
                     content.avator = msg.avator;
                     content.name = msg.name;
-                    content.content = replaceContent(msg.content);
                     content.is_kefu = msg.is_kefu=="yes"? true:false;
                     content.time = msg.time;
                     content.id = msg.message_id;
+                    if(content.is_kefu && msg.client_message_id){
+                        this.confirmReply(msg.id,msg.client_message_id,content.id,msg.time);
+                    }
                     const follow=this.listAtBottom && !this.hasNewer;
                     if(msg.id==this.currentGuest && !follow){this.hasNewer=true;this.newerVersion++;}
                     if (msg.id == this.currentGuest && follow && (!content.id || !this.msgList.some(message=>message.id==content.id))) {
+                        content.content=replaceContent(msg.content);
                         this.newerCursor=Math.max(this.newerCursor || 0,content.id || 0);
                         this.msgList.push(content);
                         this.sortMessages();
                         this.trimMessages();
                     }
 
-                    for(let i=0;i<this.users.length;i++){
-                        if(this.users[i].uid==msg.id){
-                            this.$set(this.users[i],'last_message',msg.content);
-                        }
-                    }
+                    const online=this.users.find(user=>user.uid===msg.id);
+                    if(online) this.$set(online,'last_message',msg.content);
+                    this._onlineLoading?.previews.set(msg.id,msg.content);
+                    const recent=this.visitors.find(visitor=>visitor.visitor_id===msg.id);
+                    if(recent) this.$set(recent,'last_message',msg.content);
                     if(!content.is_kefu){
                         if(this.currentGuest==msg.id && this.chatIsVisible() && follow){
                             this.readCurrentMessages();
@@ -556,7 +602,7 @@
                             this.getUnreadMessages();
                         }
                     }
-                    if(follow){this.scrollBottom();}
+                    if(follow && msg.id===this.currentGuest){this.scrollBottom();}
                     if(content.is_kefu){
                         return;
                     }
@@ -572,7 +618,18 @@
             },
             //接手客户
             talkTo(guestId,name) {
-                if(this.currentGuest !== guestId){ this.visitorInfoExpanded=false; }
+                if(this.currentGuest !== guestId){
+                    const draft=this.drafts.get(guestId) || '';
+                    if(this.messageContent && this.currentGuest && !draft && this.drafts.size>=100){
+                        this.$message({message:'已有 100 份草稿，请先发送或清空一份再切换',type:'warning'});
+                        return;
+                    }
+                    this.visitorInfoExpanded=false;
+                    this.drafts.delete(guestId);
+                    if(this.currentGuest && this.messageContent) this.drafts.set(this.currentGuest,this.messageContent);
+                    this.messageContent=draft;
+                    this.readThrough=0;
+                }
                 this.currentGuest = guestId;
                 //发送给客户
                 let mes = {}
@@ -583,82 +640,86 @@
 
                 //获取当前访客信息
                 this.getVistorInfo(guestId);
-                //获取当前客户消息
-                this.messages.page=1;
-                this.msgList=[];
-                this.hasNewer=false;this.newerCursor=null;this.listAtBottom=true;this.visibleMessageId=0;
-                this.showLoadMore=true;
-                this.historyLoading=false;
-                this.getHistoryMessage();
-                //this.getMesssagesByVisitorId(guestId);
+                this.resetConversation();
             },
             //发送给客户
             chatToUser() {
-                this.messageContent=this.messageContent.trim("\r\n");
-                this.messageContent=this.messageContent.replace("\n","");
-                this.messageContent=this.messageContent.replace("\r\n","");
-                if(this.messageContent==""||this.messageContent=="\r\n"||this.currentGuest==""){
-                    return;
+                this.sendContent(this.messageContent.trim());
+            },
+            sendContent(raw){
+                if(!raw || !this.currentGuest || this.sendDisabled) return;
+                const retry=this.outbox.find(item=>item.failed && item.visitor_id===this.currentGuest && item.raw===raw);
+                this.sendReply(retry || {
+                    visitor_id:this.currentGuest, client_message_id:Date.now()+'-'+Math.random().toString(36).slice(2),
+                    raw, content:replaceContent(raw), name:this.kfConfig.nickname || this.kfConfig.name, avator:this.kfConfig.avator,
+                    time:new Date().toISOString(), is_kefu:true, id:0, sending:false, failed:false
+                });
+            },
+            confirmReply(visitorId,key,id,time){
+                const item=this.outbox.find(m=>m.visitor_id===visitorId && m.client_message_id===key);
+                if(!item || !id) return;
+                this.outbox.splice(this.outbox.indexOf(item),1);
+                item.id=id;
+                if(item.restoredDraft){
+                    if(visitorId===this.currentGuest && this.messageContent===item.raw) this.messageContent='';
+                    if(this.drafts.get(visitorId)===item.raw) this.drafts.delete(visitorId);
                 }
-                if(this.sendDisabled){
-                    return;
-                }
-                if(this.hasNewer || !this.listAtBottom){this.showLatestMessages();}
-                this.sendDisabled=true;
-                let _this=this;
-                let clientMessageId = Date.now() + '-' + Math.random().toString(36).slice(2);
-                let mes = {};
-                mes.type = "kefu";
-                mes.content = this.messageContent;
-                mes.from_id = this.kfConfig.id;
-                mes.to_id = this.currentGuest;
-                mes.content = this.messageContent;
-                mes.client_message_id = clientMessageId;
-                $.ajax({
-                    url:"/kefu/message",
-                    type:"post",
-                    data:mes,
-                    headers:{"token":localStorage.getItem("token")},
-                    success:function(res){
-                    if(res.code!=200){
-                        _this.$message({
-                            message: res.msg,
-                            type: 'error'
-                        });
+                item.failed=item.sending=false;
+                if(time) item.time=time;
+                if(visitorId!==this.currentGuest) return;
+                this.msgList=this.msgList.filter(m=>m===item || m.id!==id);
+                this.sortMessages();
+                this.trimMessages();
+            },
+            sendReply(item){
+                if(this.sendDisabled || item.visitor_id!==this.currentGuest || item.id) return;
+                if(!this.outbox.includes(item)){
+                    if(this.outbox.length>=200){
+                        this.$message({message:'未发送消息较多，请先重试',type:'warning'});
                         return;
                     }
-                    if(_this.messageContent==mes.content){ _this.messageContent = ""; }
-                    _this.sendSound();
-                    },
-                    error:function(){
-                        _this.$message({message:"发送失败，请重试",type:"error"});
-                    },
-                    complete:function(){ _this.sendDisabled=false; }
-                });
-
-                // let content = {}
-                // content.avator = this.kfConfig.avator;
-                // content.name = this.kfConfig.name;
-                // content.content = replaceContent(this.messageContent);
-                // content.is_kefu = true;
-                // content.time = '';
-                // this.msgList.push(content);
+                    this.outbox.push(item);
+                }
+                if(this.hasNewer || !this.listAtBottom) this.showLatestMessages();
+                item.restoredDraft=false;
+                item.sending=true;
+                item.failed=false;
+                if(this.messageContent.trim()===item.raw) this.messageContent='';
+                if(!this.msgList.includes(item)) this.msgList.push(item);
+                this.trimMessages();
                 this.scrollBottom();
+                const fail=msg=>{
+                    if(item.id) return;
+                    item.sending=false;
+                    item.failed=true;
+                    if(item.visitor_id!==this.currentGuest) return;
+                    if(!this.messageContent){
+                        this.messageContent=item.raw;
+                        item.restoredDraft=true;
+                    }
+                    this.$message({message:msg || '发送失败，请重试',type:'error'});
+                };
+                $.ajax({
+                    url:"/kefu/message",type:"post",timeout:15000,
+                    data:{type:"kefu",from_id:this.kfConfig.id,to_id:item.visitor_id,
+                          content:item.raw,client_message_id:item.client_message_id},
+                    headers:{"token":localStorage.getItem("token")},
+                    success:res=>{
+                        if(!res || res.code!==200 || !res.result || !res.result.message_id){fail(res && res.msg);return;}
+                        this.confirmReply(item.visitor_id,item.client_message_id,res.result.message_id);
+                        this.sendSound();
+                    },
+                    error:()=>fail()
+                });
             },
             //处理当前在线用户列表
             addOnlineUser:function (retData) {
-                var flag=false;
-                retData.last_message=retData.last_message;
+                this._onlineLoading?.changed.add(retData.uid);
                 retData.status=1;
                 retData.name=retData.username;
-                for(let i=0;i<this.users.length;i++){
-                    if(this.users[i].uid==retData.uid){
-                        flag=true;
-                    }
-                }
-                if(!flag){
-                    this.users.unshift(retData);
-                }
+                const index=this.users.findIndex(user=>user.uid===retData.uid);
+                if(index<0) this.users.unshift(retData);
+                else this.users.splice(index,1,retData);
                 for(let i=0;i<this.visitors.length;i++){
                     if(this.visitors[i].visitor_id==retData.uid){
                         this.visitors[i].status=1;
@@ -672,12 +733,10 @@
             },
             //处理当前在线用户列表
             removeOfflineUser:function (retData) {
-                for(let i=0;i<this.users.length;i++){
-                    if(this.users[i].uid==retData.uid){
-                        this.users.splice(i,1);
-                    }
-                }
-                let vid=retData.uid;
+                const vid=retData.uid;
+                this._onlineLoading?.changed.add(vid);
+                const index=this.users.findIndex(user=>user.uid===vid);
+                if(index>=0) this.users.splice(index,1);
                 for(let i=0;i<this.visitors.length;i++){
                     if(this.visitors[i].visitor_id==vid){
                         this.visitors[i].status=0;
@@ -727,14 +786,17 @@
                 let _this=this;
                 $.ajax({
                     type:"get",
-                    url:"/kefuinfo",
+                    url:"/kefuinfo",timeout:12000,
+                    error:()=>this.$message({message:'客服信息加载失败，请刷新后重试',type:'error'}),
                     headers:{
                         "token":localStorage.getItem("token")
                     },
                     success: function(data) {
+                        if(_this._isDestroyed) return;
                         if(data.code==200 && data.result!=null){
                             _this.kfConfig.id=data.result.id;
                             _this.kfConfig.name=data.result.name;
+                            _this.kfConfig.nickname=data.result.nickname;
                             _this.kfConfig.avator=data.result.avator;
                             _this.initConn();
                         }
@@ -749,16 +811,30 @@
             },
             //获取客服信息
             getOnlineVisitors(){
+                if(this._onlineLoading){ this._onlineQueued=true; return; }
+                const {changed,previews}=this._onlineLoading={changed:new Set(),previews:new Map()};
                 let _this=this;
                 $.ajax({
                     type:"get",
-                    url:"/visitors_kefu_online",
+                    url:"/visitors_kefu_online",timeout:10000,
+                    complete:()=>{
+                        this._onlineLoading=null;
+                        if(this._onlineQueued && !this._isDestroyed){
+                            this._onlineQueued=false;
+                            this.getOnlineVisitors();
+                        }
+                    },
                     headers:{
                         "token":localStorage.getItem("token")
                     },
                     success: function(data) {
                         if(data.code==200 && data.result!=null){
-                            _this.users=data.result;
+                            // Keep live presence and messages received after the snapshot began.
+                            const snapshot=data.result.filter(user=>!changed.has(user.uid));
+                            for(const user of snapshot){
+                                if(previews.has(user.uid)) user.last_message=previews.get(user.uid);
+                            }
+                            _this.users=_this.users.filter(user=>changed.has(user.uid)).concat(snapshot);
                         }
                         if(data.code!=200){
                             _this.$message({
@@ -772,14 +848,25 @@
                     }
                 });
             },
-            getUnreadMessages(){
-                const request=++this.unreadRequest;
+            getUnreadMessages(afterRead=false){
+                if(afterRead) this.unreadVersion++;
+                if(this.unreadLoading){
+                    this.unreadQueued=true;
+                    return;
+                }
+                const version=this.unreadVersion;
+                this.unreadQueued=false;
+                this.unreadLoading=true;
                 $.ajax({
                     type:"get",
-                    url:"/message_unread",
+                    url:"/message_unread",timeout:10000,
+                    complete:()=>{
+                        this.unreadLoading=false;
+                        if(this.unreadQueued) this.getUnreadMessages();
+                    },
                     headers:{"token":localStorage.getItem("token")},
                     success:(res)=>{
-                        if(request!=this.unreadRequest || res.code!=200){ return; }
+                        if(version!==this.unreadVersion || res.code!=200){ return; }
                         this.unreadVisitors=res.result.counts;
                         this.unreadLastMessageId=res.result.last_message_id || 0;
                         window.parent.postMessage({type:"unread_count",count:res.result.total},window.location.origin);
@@ -799,7 +886,7 @@
                             this.$message({message:res.msg,type:'error'});
                             return;
                         }
-                        this.getUnreadMessages();
+                        this.getUnreadMessages(true);
                     },
                     error:()=>this.$message({message:"更新已读消息失败，请重试",type:'error'}),
                     complete:()=>{this.markingAllRead=false;}
@@ -809,7 +896,10 @@
                 return !document.hidden && (!window.frameElement || window.frameElement.style.display!="none");
             },
             markMessagesRead(visitorId,lastMessageId,attempt=0){
-                if(!lastMessageId || visitorId!=this.currentGuest || !this.chatIsVisible()){ return; }
+                if(!lastMessageId || visitorId!=this.currentGuest || !this.chatIsVisible()) return;
+                if(lastMessageId<=this.readThrough) return;
+                const incoming=this.msgList.some(m=>m.id>this.readThrough && m.id<=lastMessageId && !m.is_kefu && m.status!=="read");
+                if(!incoming && !this.unreadVisitors[visitorId] && (this.readThrough || !this.showLoadMore)) return;
                 $.ajax({
                     type:"post",
                     url:"/message_status",
@@ -820,7 +910,10 @@
                             this.$message({message:res.msg,type:'error'});
                             return;
                         }
-                        this.getUnreadMessages();
+                        if(visitorId===this.currentGuest) this.readThrough=Math.max(this.readThrough,lastMessageId);
+                        if(!res.result || res.result.changed!==false || this.unreadVisitors[visitorId]){
+                            this.getUnreadMessages(true);
+                        }
                     },
                     error:()=>{
                         if(attempt<2){
@@ -853,74 +946,40 @@
                 if(this.historyLoading){ return; }
                 this.historyLoading=true;
                 const request=++this.historyRequest;
-                const newer=direction==='newer';
-                const version=this.newerVersion;
                 const visitorId=this.currentGuest;
-                let params={
-                    page:this.messages.page,
-                    pagesize: this.messages.pagesize,
-                    visitor_id: visitorId,
-                }
-                const persisted=this.msgList.filter(message=>message.id && !message.sending);
-                const boundary=newer ? persisted[persisted.length-1] : persisted[0];
-                if(boundary && (newer || params.page>1)){params[newer?'after_id':'before_id']=newer ? (this.newerCursor || boundary.id) : boundary.id;}
-                const latest=!newer && params.page==1;
-                const previousMessages=new Set(latest ? this.msgList.filter(message=>!message.sending) : []);
-                let _this=this;
+                const page=this.historyPage(visitorId,direction);
+                const {params}=page;
                 $.ajax({
                     url:"/2/messagesPages",
-                    type:"get",
+                    type:"get",timeout:15000,
+                    error:()=>{
+                        if(request===this.historyRequest && visitorId===this.currentGuest){
+                            this.$message({message:"聊天记录加载失败，请重试",type:"error"});
+                        }
+                    },
                     data:params,
                     headers:{"token":localStorage.getItem("token")},
-                    success:function(res){
-                    if(res.code!=200 || request!=_this.historyRequest || _this.currentGuest!=visitorId){
-                        return;
-                    }
-                    if(latest){_this.msgList=_this.msgList.filter(message=>!previousMessages.has(message));}
-                    let msgList=res.result.list;
-                    if(latest){_this.newerCursor=0;}
-                    if(latest || newer){
-                        for(const message of msgList){_this.newerCursor=Math.max(_this.newerCursor || 0,message.id);}
-                    }
-                    if(newer){_this.hasNewer=msgList.length>=params.pagesize || version!=_this.newerVersion;}
-                    else{_this.showLoadMore=msgList.length>=params.pagesize;}
-                    if(latest){_this.hasNewer=version!=_this.newerVersion;}
-                    for(let i in msgList){
-                        let item = msgList[i];
-                        if(_this.msgList.some(message=>message.id==item.id)){ continue; }
-                        if (item["mes_type"] == "kefu") {
-                            item.is_kefu = true;
-                            item.avator=item["kefu_avator"];
-                            item.name=item["kefu_name"];
-                        } else {
-                            item.is_kefu = false;
-                            item.avator=item["visitor_avator"];
-                            item.name=item["visitor_name"];
+                    success:res=>{
+                        if(request!=this.historyRequest || this.currentGuest!=visitorId) return;
+                        if(res.code!=200){
+                            this.$message({message:res.msg || "聊天记录加载失败，请重试",type:"error"});
+                            return;
                         }
-                        item.content=replaceContent(item["content"]);
-                        item.time = item["create_time"];
-                        _this.msgList.unshift(item);
-                    }
-                    _this.sortMessages();
-                    _this.trimMessages(newer || latest ? 'newer' : 'older');
-                    if((newer || latest) && _this.msgList.some(message=>message.id>_this.newerCursor)){_this.hasNewer=true;}
-                    _this.readCurrentMessages();
-                    if(latest){
-                        _this.scrollBottom(true);
-                    }
-                    if(!newer){_this.messages.page=params.page+1;}
+                        for(const item of res.result.list){
+                            if(item.client_message_id && item.mes_type==="kefu"){
+                                this.confirmReply(visitorId,item.client_message_id,item.id,item.create_time);
+                            }
+                        }
+                        this.mergeHistory(page,res.result.list);
+                        this.readCurrentMessages();
                     },
-                    complete:function(){
-                        if(request==_this.historyRequest){ _this.historyLoading=false; }
+                    complete:()=>{
+                        if(request==this.historyRequest){ this.historyLoading=false; }
                     }
                 });
             },
-            //获取信息列表：走分页接口，一次最多取 20 条。
-            //旧实现调用的 /messages 没有 LIMIT，老会话会把整段历史读进内存。
-            getMesssagesByVisitorId(visitorId,isAll){
-                let _this=this;
-                this.currentGuest=visitorId;
-                this.msgList=[];
+            resetConversation(){
+                this.msgList=this.outbox.filter(item=>item.visitor_id===this.currentGuest);
                 this.hasNewer=false;this.newerCursor=null;this.listAtBottom=true;this.visibleMessageId=0;
                 this.messages.page=1;
                 this.showLoadMore=true;
@@ -1042,13 +1101,6 @@
             replaceContent(content){
                 return replaceContent(content)
             },
-            //滚到底部
-            scrollBottom(force){
-                if(force!==true && (!this.listAtBottom || this.hasNewer)){return;}
-                this.$nextTick(()=>{
-                    if(this.$refs && this.$refs.messageList){this.$refs.messageList.toBottom();}
-                });
-            },
             //jquery
             initJquery(){
                 this.$nextTick(() => {
@@ -1069,84 +1121,43 @@
                 this.showFaceIcon=false;
                 this.messageContent+="face"+this.face[index].name;
             },
-            //上传图片
-            uploadImg (url){
-                let _this=this;
-                $('#uploadImg').after('<input type="file" accept="image/gif,image/jpeg,image/jpg,image/png" id="uploadImgFile" name="file" style="display:none" >');
-                $("#uploadImgFile").click();
-                $("#uploadImgFile").change(function (e) {
-                    var formData = new FormData();
-                    var file = $("#uploadImgFile")[0].files[0];
-                    formData.append("imgfile",file);
-                    formData.append("visitor_id",_this.currentGuest || ""); //传给后台的file的key值是可以自己定义的
-                    filter(file) && $.ajax({
-                        url: url || '',
-                        type: "post",
-                        data: formData,
-                        contentType: false,
-                    headers:{token:localStorage.getItem("token") || ""},
-                        processData: false,
-                        dataType: 'JSON',
-                        mimeType: "multipart/form-data",
-                        success: function (res) {
-                            if(res.code!=200){
-                                _this.$message({
-                                    message: res.msg,
-                                    type: 'error'
-                                });
-                            }else{
-                                _this.messageContent+='img[/' + res.result.path + ']';
-                                _this.chatToUser();
-                            }
-                        },
-                        error: function (data) {
-                            console.log(data);
-                        }
-                    });
-                });
+            pickUpload(event,image){
+                const input=event.target;
+                const file=input.files[0];
+                input.value='';
+                this.uploadAttachment(file,image);
             },
-            //上传文件
-            uploadFile:function (url){
-                let _this=this;
-                $('#uploadFile').after('<input type="file"  id="uploadRealFile" name="file2" style="display:none" >');
-                $("#uploadRealFile").click();
-                $("#uploadRealFile").change(function (e) {
-                    var formData = new FormData();
-                    var file = $("#uploadRealFile")[0].files[0];
-                    formData.append("realfile",file);
-                    formData.append("visitor_id",_this.currentGuest || ""); //传给后台的file的key值是可以自己定义的
-                    console.log(formData);
-                    $.ajax({
-                        url: url || '',
-                        type: "post",
-                        data: formData,
-                        contentType: false,
-                    headers:{token:localStorage.getItem("token") || ""},
-                        processData: false,
-                        dataType: 'JSON',
-                        mimeType: "multipart/form-data",
-                        success: function (res) {
-
-                            if(res.code!=200){
-                                _this.$message({
-                                    message: res.msg,
-                                    type: 'error'
-                                });
-                            }else{
-                                var data=JSON.stringify({
-                                    name:res.result.name,
-                                    ext:res.result.ext,
-                                    size:res.result.size,
-                                    path:'/' + res.result.path,
-                                })
-                                _this.messageContent+='attachment['+data+']';
-                                _this.chatToUser();
-                            }
-                        },
-                        error: function (data) {
-                            console.log(data);
+            uploadAttachment(file,image){
+                const guest=this.currentGuest;
+                if(!file || !guest || this.sendDisabled || this.uploadingTo) return;
+                if(image && !filter(file)){
+                    this.$message({message:'请选择 JPG、PNG 或 GIF 图片',type:'warning'});
+                    return;
+                }
+                const data=new FormData();
+                data.append(image ? 'imgfile' : 'realfile',file);
+                data.append('visitor_id',guest);
+                this.uploadingTo=guest;
+                $.ajax({
+                    url:image ? '/uploadimg' : '/uploadfile',
+                    type:'post',data,contentType:false,processData:false,dataType:'json',timeout:60000,
+                    headers:{token:localStorage.getItem('token') || ''},
+                    success:res=>{
+                        if(!res || res.code!==200 || !res.result?.path){
+                            this.$message({message:res?.msg || '上传失败，请重试',type:'error'});
+                            return;
                         }
-                    });
+                        if(this.currentGuest!==guest){
+                            this.$message({message:'会话已切换，附件未发送',type:'warning'});
+                            return;
+                        }
+                        this.uploadingTo='';
+                        const {name,ext,size,path}=res.result;
+                        this.sendContent(image ? 'img[/'+path+']' :
+                            'attachment['+JSON.stringify({name,ext,size,path:'/'+path})+']');
+                    },
+                    error:()=>this.$message({message:'上传失败，请重试',type:'error'}),
+                    complete:()=>{this.uploadingTo='';}
                 });
             },
             addIpblack(ip){
@@ -1173,49 +1184,9 @@
                     }
                 });
             },
-            //粘贴上传图片
             onPasteUpload(event){
-                let items = event.clipboardData && event.clipboardData.items;
-                let file = null
-                if (items && items.length) {
-                    // 检索剪切板items
-                    for (var i = 0; i < items.length; i++) {
-                        if (items[i].type.indexOf('image') !== -1) {
-                            file = items[i].getAsFile()
-                        }
-                    }
-                }
-                if (!file) {
-                    return;
-                }
-                let _this=this;
-                var formData = new FormData();
-                formData.append('imgfile', file);
-                formData.append('visitor_id',_this.currentGuest || '');
-                $.ajax({
-                    url: '/uploadimg',
-                    type: "post",
-                    data: formData,
-                    contentType: false,
-                    headers:{token:localStorage.getItem("token") || ""},
-                    processData: false,
-                    dataType: 'JSON',
-                    mimeType: "multipart/form-data",
-                    success: function (res) {
-                        if(res.code!=200){
-                            _this.$message({
-                                message: res.msg,
-                                type: 'error'
-                            });
-                        }else{
-                            _this.messageContent+='img[/' + res.result.path + ']';
-                            _this.chatToUser();
-                        }
-                    },
-                    error: function (data) {
-                        console.log(data);
-                    }
-                });
+                const image=Array.from(event.clipboardData?.items || []).find(item=>item.type.startsWith('image/'));
+                if(image) this.uploadAttachment(image.getAsFile(),true);
             },
             openUrl(url){
                 window.open(url);
@@ -1230,22 +1201,6 @@
                 var b = document.getElementById("chatMessageSendAudio");
                 var p = b.play();
                 p && p.then(function(){}).catch(function(e){});
-            },
-            //转移客服
-            transKefu(){
-                this.transKefuDialog=true;
-                var _this=this;
-                this.sendAjax("/other_kefulist","get",{},function(result){
-                    _this.otherKefus=result;
-                });
-            },
-            //转移访客客服
-            transKefuVisitor(kefu,visitorId){
-                var _this=this;
-                this.sendAjax("/trans_kefu","get",{kefu_id:kefu,visitor_id:visitorId},function(result){
-                    //_this.otherKefus=result;
-                    _this.transKefuDialog = false
-                });
             },
             //保存回复分组
             addReplyGroup(){
@@ -1339,35 +1294,6 @@
                     });
                 });
             },
-            //划词搜索
-            selectText(){
-                return false;
-                var _this=this;
-                $('body').click(function(){
-                    try{
-                        var selecter = window.getSelection().toString();
-                        if (selecter != null && selecter.trim() != ""){
-                            _this.replySearch=selecter.trim();
-                            _this.searchReply();
-                        }else{
-                            _this.replySearch="";
-                        }
-                    } catch (err){
-                        var selecter = document.selection.createRange();
-                        var s = selecter.text;
-                        if (s != null && s.trim() != ""){
-                            _this.replySearch=s.trim();
-                            _this.searchReply();
-                        }else{
-                            _this.replySearch="";
-                        }
-                    }
-                    var status=$('.faceBox').css("display");
-                    if(status=="block"){
-                        $('.faceBox').hide();
-                    }
-                });
-            },
             sendAjax(url,method,params,callback){
                 let _this=this;
                 $.ajax({
@@ -1403,12 +1329,16 @@
             },
         },
         mounted() {
-            $.ajax({url:'/agent/session',type:'POST',headers:{token:localStorage.getItem('token')||''}});
+            window.addEventListener('storage',this.refreshSocketURL);
+            window.addEventListener('agent-renewed',this.refreshSocketURL);
             document.addEventListener('paste', this.onPasteUpload);
             document.addEventListener('visibilitychange',this.readCurrentMessages);
             window.addEventListener('message',this.handleParentMessage);
         },
         beforeDestroy(){
+            window.removeEventListener('storage',this.refreshSocketURL);
+            window.removeEventListener('agent-renewed',this.refreshSocketURL);
+            clearTimeout(this._inboxTimer);
             document.removeEventListener('paste',this.onPasteUpload);
             document.removeEventListener('visibilitychange',this.readCurrentMessages);
             window.removeEventListener('message',this.handleParentMessage);
@@ -1420,15 +1350,48 @@
             //jquery
             this.initJquery();
             this.getKefuInfo();
-            this.getOnlineVisitors();
-            this.getUnreadMessages();
             this.getReplys();
             this.getIpblacks();
-            this.selectText();
             //心跳
             this.ping();
         }
     })
 
+</script>
+<script data-ui-shell>
+    (function () {
+        var root = document.getElementById('app');
+        if (!root) return;
+        document.addEventListener('click', function (event) {
+            var target = event.target;
+            if (!target || !target.closest) return;
+            if (target.closest('.onlineUsers')) {
+                if (window.innerWidth <= 820) {
+                    root.classList.add('mobile-chat-open');
+                }
+                return;
+            }
+            if (target.closest('.mobile-back-btn')) {
+                root.classList.remove('mobile-chat-open', 'mobile-drawer-open');
+                return;
+            }
+            if (target.closest('.mobile-info-btn')) {
+                root.classList.toggle('mobile-drawer-open');
+                return;
+            }
+            if (target.closest('.mobile-drawer-backdrop') || target.closest('.mobile-drawer-close')) {
+                root.classList.remove('mobile-drawer-open');
+                return;
+            }
+            if (target.closest('.replyItem') && !target.closest('.replyItemActions') && window.innerWidth <= 1120) {
+                root.classList.remove('mobile-drawer-open');
+                return;
+            }
+            var bigPic = target.closest('#bigPic');
+            if (bigPic) {
+                bigPic.style.display = 'none';
+            }
+        });
+    })();
 </script>
 </html>

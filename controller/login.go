@@ -2,10 +2,8 @@ package controller
 
 import (
 	"github.com/gin-gonic/gin"
-	"goflylivechat/common"
 	"goflylivechat/models"
 	"goflylivechat/tools"
-	"time"
 )
 
 // @Summary User Authentication API
@@ -46,33 +44,5 @@ func LoginCheckPass(c *gin.Context) {
 		}
 	}
 
-	// Prepare user session data
-	userinfo := map[string]interface{}{
-		"kefu_name":   info.Name,
-		"kefu_id":     info.ID,
-		"create_time": time.Now().Unix(),
-	}
-
-	// Token generation
-	token, err := tools.MakeToken(userinfo)
-	if err != nil {
-		c.JSON(200, gin.H{
-			"code":    500,
-			"message": "Login temporarily unavailable",
-		})
-		return
-	}
-
-	if !common.AppChatEnabled() || common.AppSameOrigin(c.Request) {
-		setAgentCookie(c, token, 86400)
-	}
-	// Successful response
-	c.JSON(200, gin.H{
-		"code":    200,
-		"message": "Login successful",
-		"result": gin.H{
-			"token":      token,
-			"created_at": userinfo["create_time"],
-		},
-	})
+	issueAgentSession(c, info)
 }

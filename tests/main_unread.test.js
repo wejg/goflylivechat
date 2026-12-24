@@ -14,7 +14,7 @@ function main() {
         window: { location: { origin: 'http://localhost' }, addEventListener: (_, fn) => { handler = fn; } },
         localStorage: { getItem: () => 'token', removeItem() {} },
         notify() {},
-        $: Object.assign(() => ({ bind() {} }), { ajax: request => request.success({ code: 200, result: { avator: '' } }) }),
+        $: Object.assign(() => ({ bind() {} }), { ajax: request => request.success?.({ code: 200 }) }),
     };
     vm.runInNewContext(script, context);
     app.$refs = { chatFrame: { contentWindow: child } };

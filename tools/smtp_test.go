@@ -1,8 +1,28 @@
 package tools
 
-import "testing"
+import (
+	"net"
+	"strings"
+	"testing"
+)
 
 func TestSendSmtp(t *testing.T) {
-	body := "<a href=''>hello</a>"
-	SendSmtp("smtp.sina.cn:25", "taoshihan1@sina.com", "382e8a5e11cfae8c", []string{"taoshihan1@sina.com"}, "123456", body)
+	// Exercise error propagation without using a real account or sending mail.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("554 local test rejection\r\n"))
+	}()
+	err = SendSmtp(listener.Addr().String(), "sender@example.invalid", "", []string{"recipient@example.invalid"}, "test", "test")
+	if err == nil || !strings.Contains(err.Error(), "local test rejection") {
+		t.Fatalf("SMTP rejection was not returned: %v", err)
+	}
 }

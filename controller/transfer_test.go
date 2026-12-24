@@ -80,7 +80,7 @@ func (f transferFixture) request(t *testing.T, method, endpoint, actor string, v
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.RemoteAddr = "192.0.2.1:1234"
 	if actor != "" {
-		token, err := tools.MakeToken(map[string]interface{}{"kefu_name": actor, "kefu_id": f.from.ID, "create_time": time.Now().Unix()})
+		token, err := tools.MakeToken(map[string]interface{}{"kefu_name": actor, "kefu_id": models.FindUser(actor).ID, "create_time": time.Now().Unix()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -121,6 +121,7 @@ func transferSocket(t *testing.T, id, route string, visitor bool) *websocket.Con
 	}
 	conn := <-accepted
 	user := &ws.User{Id: id, To_id: route, Conn: conn, UpdateTime: time.Now()}
+	stopWriter := user.StartWriter(visitor)
 	if visitor {
 		ws.ClientList.Set(id, user)
 	} else {
@@ -133,7 +134,7 @@ func transferSocket(t *testing.T, id, route string, visitor bool) *websocket.Con
 			ws.KefuList.Delete(id)
 		}
 		client.Close()
-		conn.Close()
+		stopWriter()
 		server.Close()
 	})
 	return client
@@ -262,7 +263,8 @@ func TestMessageResponsesAndPushesUseSavedMessageIDs(t *testing.T) {
 		{"/2/message", "", f.visitor.VisitorId, f.from.Name, "visitor", agent},
 		{"/kefu/message", f.from.Name, f.from.Name, f.visitor.VisitorId, "kefu", guest},
 	} {
-		response := f.request(t, "POST", item.endpoint, item.actor, url.Values{"from_id": {item.from}, "to_id": {item.to}, "type": {item.kind}, "content": {"saved " + item.kind}})
+		key := tools.Uuid()
+		response := f.request(t, "POST", item.endpoint, item.actor, url.Values{"client_message_id": {key}, "from_id": {item.from}, "to_id": {item.to}, "type": {item.kind}, "content": {"saved " + item.kind}})
 		var pushed ws.ClientMessage
 		if err := json.Unmarshal(transferEvent(t, item.conn, "message"), &pushed); err != nil {
 			t.Fatal(err)
@@ -283,7 +285,7 @@ func TestMessageResponsesAndPushesUseSavedMessageIDs(t *testing.T) {
 			if err := json.Unmarshal(transferEvent(t, agent, "message"), &echo); err != nil {
 				t.Fatal(err)
 			}
-			if echo.MessageId != saved.ID {
+			if echo.MessageId != saved.ID || echo.ClientMessageID != key || pushed.ClientMessageID != "" {
 				t.Errorf("agent echo lost message ID: %+v", echo)
 			}
 			if _, err := time.Parse(time.RFC3339, echo.Time); err != nil {
@@ -506,5 +508,46 @@ func TestVisitorThousandCharacterMessageRetryIsIdempotent(t *testing.T) {
 	}
 	if len(messages) != 1 || messages[0].Content != content {
 		t.Fatalf("expected one complete 1000-character message, got %d rows", len(messages))
+	}
+}
+
+func TestSharedAgentReplyPreservesVisitorRouteAndPrivateReceipts(t *testing.T) {
+	f := newTransferFixture(t)
+	a := transferSocket(t, f.from.Name, "", false)
+	b := transferSocket(t, f.to.Name, "", false)
+	guest := transferSocket(t, f.visitor.VisitorId, f.from.Name, true)
+	t.Setenv("GOFLY_APP_CHAT_ENABLED", "true")
+	key := tools.Uuid()
+	values := url.Values{"to_id": {f.visitor.VisitorId}, "content": {"shared reply"}, "client_message_id": {key}}
+	sent := f.request(t, "POST", "/kefu/message", f.to.Name, values)
+	if sent.Code != 200 || sent.Result.MessageID == 0 {
+		t.Fatalf("team reply: %+v", sent)
+	}
+	for _, tc := range []struct {
+		conn        *websocket.Conn
+		id, receipt string
+	}{{a, f.visitor.VisitorId, ""}, {b, f.visitor.VisitorId, key}, {guest, f.from.Name, ""}} {
+		var msg ws.ClientMessage
+		if err := json.Unmarshal(transferEvent(t, tc.conn, "message"), &msg); err != nil || msg.MessageId != sent.Result.MessageID || msg.Id != tc.id || msg.Name != f.to.Nickname || msg.ClientMessageID != tc.receipt {
+			t.Fatalf("shared event: %+v, %v", msg, err)
+		}
+	}
+	for _, actor := range []string{f.from.Name, f.to.Name} {
+		history := f.request(t, "GET", "/2/messagesPages?visitor_id="+f.visitor.VisitorId, actor, nil)
+		if history.Code != 200 || len(history.Result.List) != 1 || history.Result.List[0].KefuId != f.to.Name || (history.Result.List[0].ClientMessageID != nil) != (actor == f.to.Name) {
+			t.Fatalf("history for %s: %+v", actor, history)
+		}
+	}
+	if res := f.request(t, "POST", "/kefu/message", f.from.Name, values); res.Code != 409 {
+		t.Fatalf("reused another agent's receipt: %+v", res)
+	}
+}
+
+func TestSharedChatRegistrationRequiresAdmin(t *testing.T) {
+	f := newTransferFixture(t)
+	for actor, want := range map[string]int{"": 400, f.to.Name: 403} {
+		if res := f.request(t, "POST", "/register", actor, nil); res.Code != want {
+			t.Fatalf("register as %q: %+v", actor, res)
+		}
 	}
 }

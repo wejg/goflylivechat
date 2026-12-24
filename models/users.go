@@ -9,24 +9,37 @@ import (
 type User struct {
 	Model
 	Name     string `json:"name"`
-	Password string `json:"password"`
+	Password string `json:"-"`
 	Nickname string `json:"nickname"`
 	Avator   string `json:"avator"`
 	RoleName string `json:"role_name" sql:"-"`
 	RoleId   string `json:"role_id" sql:"-"`
 }
 
-func CreateUser(name string, password string, avator string, nickname string) uint {
+func CreateUser(name string, password string, avator string, nickname string) (uint, error) {
 	user := &User{
 		Name:     name,
 		Password: password,
 		Avator:   avator,
 		Nickname: nickname,
 	}
-	user.UpdatedAt = time.Now()
-	DB.Create(user)
-	return user.ID
+	tx := DB.Begin()
+	if tx.Error != nil {
+		return 0, tx.Error
+	}
+	defer tx.Rollback()
+	if err := tx.Create(user).Error; err != nil {
+		return 0, err
+	}
+	if err := createAgentRole(tx, user.ID); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit().Error; err != nil {
+		return 0, err
+	}
+	return user.ID, nil
 }
+
 func UpdateUser(name string, password string, avator string, nickname string) {
 	user := &User{
 		Avator:   avator,
@@ -66,7 +79,7 @@ func FindUser(username string) User {
 }
 func FindUserById(id interface{}) User {
 	var user User
-	DB.Select("user.*,role.name role_name,role.id role_id").Joins("join user_role on user.id=user_role.user_id").Joins("join role on user_role.role_id=role.id").Where("user.id = ?", id).First(&user)
+	DB.Select("user.*,role.name role_name,role.id role_id").Joins("left join user_role on user.id=user_role.user_id").Joins("left join role on user_role.role_id=role.id").Where("user.id = ?", id).First(&user)
 	return user
 }
 func DeleteUserById(id string) {
@@ -79,6 +92,6 @@ func FindUsers() []User {
 }
 func FindUserRole(query interface{}, id interface{}) User {
 	var user User
-	DB.Select(query).Where("user.id = ?", id).Joins("join user_role on user.id=user_role.user_id").Joins("join role on user_role.role_id=role.id").First(&user)
+	DB.Select(query).Where("user.id = ?", id).Joins("left join user_role on user.id=user_role.user_id").Joins("left join role on user_role.role_id=role.id").First(&user)
 	return user
 }

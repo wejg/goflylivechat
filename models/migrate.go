@@ -40,6 +40,11 @@ func migrations() []migration {
 			stmt:    "ALTER TABLE `message` ADD INDEX `idx_visitor_unread` (`visitor_id`,`mes_type`,`status`,`id`)",
 		},
 		{
+			name:    "message 增加团队未读汇总索引",
+			applied: func() bool { return hasIndex("message", "idx_team_unread") },
+			stmt:    "ALTER TABLE `message` ADD INDEX `idx_team_unread` (`mes_type`,`status`,`deleted_at`,`visitor_id`,`id`)",
+		},
+		{
 			name:    "message 增加 (visitor_id,id) 联合索引",
 			applied: func() bool { return hasIndex("message", "idx_visitor_id_id") },
 			stmt:    "ALTER TABLE `message` ADD INDEX `idx_visitor_id_id` (`visitor_id`,`id`)",

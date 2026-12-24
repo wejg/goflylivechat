@@ -1,55 +1,47 @@
 package tools
 
 import (
-	"log"
 	"sync"
 	"time"
 )
 
-type LimitQueeMap struct {
+type rateWindow struct {
+	times   []int64
+	expires int64
+}
+
+var LimitQueue = struct {
 	sync.Mutex
-	LimitQueue map[string][]int64
-}
+	LimitQueue map[string]rateWindow
+}{LimitQueue: make(map[string]rateWindow)}
 
-var LimitQueue = &LimitQueeMap{LimitQueue: make(map[string][]int64)}
-
-func NewLimitQueue() {
-	cleanLimitQueue()
-}
-
-func cleanLimitQueue() {
-	go func() {
-		for {
-			log.Println("cleanLimitQueue start...")
-			now := time.Now()
-			LimitQueue.Lock()
-			LimitQueue.LimitQueue = make(map[string][]int64)
-			LimitQueue.Unlock()
-
-			next := now.Add(24 * time.Hour)
-			next = time.Date(next.Year(), next.Month(), next.Day(), 0, 0, 0, 0, next.Location())
-			<-time.After(next.Sub(now))
+// PruneLimits removes idle keys without resetting active limits at midnight.
+func PruneLimits(now time.Time) {
+	LimitQueue.Lock()
+	defer LimitQueue.Unlock()
+	for key, window := range LimitQueue.LimitQueue {
+		if window.expires < now.Unix() {
+			delete(LimitQueue.LimitQueue, key)
 		}
-	}()
+	}
 }
 
-// LimitFreqSingle implements a small in-process sliding-window limiter.
 func LimitFreqSingle(queueName string, count uint, timeWindow int64) bool {
 	if count == 0 {
 		return false
 	}
-	currTime := time.Now().Unix()
 	LimitQueue.Lock()
 	defer LimitQueue.Unlock()
-
-	q := LimitQueue.LimitQueue[queueName]
-	if uint(len(q)) < count {
-		LimitQueue.LimitQueue[queueName] = append(q, currTime)
-		return true
+	now := time.Now().Unix()
+	window := LimitQueue.LimitQueue[queueName]
+	times := window.times
+	if uint(len(times)) >= count {
+		if now-times[0] <= timeWindow {
+			return false
+		}
+		copy(times, times[1:])
+		times = times[:len(times)-1]
 	}
-	if currTime-q[0] <= timeWindow {
-		return false
-	}
-	LimitQueue.LimitQueue[queueName] = append(q[1:], currTime)
+	LimitQueue.LimitQueue[queueName] = rateWindow{times: append(times, now), expires: now + timeWindow}
 	return true
 }

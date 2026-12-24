@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
+	"goflylivechat/middleware"
 	"goflylivechat/models"
 	"goflylivechat/tools"
 	"goflylivechat/ws"
@@ -26,6 +27,36 @@ func messageIdempotencyKey(c *gin.Context) string {
 		return ""
 	}
 	return key
+}
+
+// Check retries before throttling, including when the first HTTP response was lost.
+func messageRetry(c *gin.Context, key, agent, visitor, kind string, faq bool) (found, handled bool) {
+	existing, found, err := models.FindMessageByClientID(key)
+	switch {
+	case err != nil:
+		c.JSON(200, gin.H{"code": 500, "msg": "消息查询失败，请重试"})
+	case !found:
+		return false, false
+	case !existing.Matches(agent, visitor, kind):
+		c.JSON(200, gin.H{"code": 409, "msg": "消息幂等键已被其他会话使用"})
+	case faq:
+		return true, false
+	default:
+		c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"message_id": existing.ID}})
+	}
+	return found, true
+}
+
+func messageSaveFailed(c *gin.Context, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, models.ErrFAQMessageConflict), errors.Is(err, models.ErrMessageConflict):
+		c.JSON(200, gin.H{"code": 409, "msg": "消息已变化，请刷新后重试"})
+	default:
+		c.JSON(200, gin.H{"code": 500, "msg": "消息保存失败，请重试"})
+	}
+	return true
 }
 
 func SendMessageV2(c *gin.Context) {
@@ -66,12 +97,10 @@ func SendMessageV2(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 400, "msg": "消息类型无效"})
 		return
 	}
-	var kefuInfo models.User
-	var vistorInfo models.Visitor
-	vistorInfo = models.FindVisitorByVistorId(fromId)
-	kefuInfo = models.FindUser(toId)
+	visitorInfo := models.FindVisitorByVistorId(fromId)
+	kefuInfo := models.FindUser(toId)
 
-	if kefuInfo.ID == 0 || vistorInfo.ID == 0 || vistorInfo.ToId != kefuInfo.Name {
+	if kefuInfo.ID == 0 || visitorInfo.ID == 0 || visitorInfo.ToId != kefuInfo.Name {
 		c.JSON(200, gin.H{
 			"code": 400,
 			"msg":  "用户不存在",
@@ -79,27 +108,17 @@ func SendMessageV2(c *gin.Context) {
 		return
 	}
 
-	if err := checkMessageUploads(content, vistorInfo.VisitorId); err != nil {
+	if err := checkMessageUploads(content, visitorInfo.VisitorId); err != nil {
 		c.JSON(403, gin.H{"code": 403, "msg": err.Error()})
 		return
 	}
-	existing, found, err := models.FindMessageByClientID(clientMessageID)
-	if err != nil {
-		c.JSON(200, gin.H{"code": 500, "msg": "消息查询失败，请重试"})
+	found, handled := messageRetry(c, clientMessageID, kefuInfo.Name, visitorInfo.VisitorId, cType, faqAnswer != "")
+	if handled {
 		return
-	} else if found {
-		if existing.KefuId != kefuInfo.Name || existing.VisitorId != vistorInfo.VisitorId || existing.MesType != cType {
-			c.JSON(200, gin.H{"code": 409, "msg": "消息幂等键已被其他会话使用"})
-			return
-		}
-		if faqAnswer == "" {
-			c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"message_id": existing.ID}})
-			return
-		}
 	}
 	rateKey, rateLimit := "sendmessage:"+c.ClientIP(), uint(1)
 	if faqAnswer != "" {
-		rateKey, rateLimit = "sendfaq:"+vistorInfo.VisitorId, 3
+		rateKey, rateLimit = "sendfaq:"+visitorInfo.VisitorId, 3
 	}
 	if !found && !tools.LimitFreqSingle(rateKey, rateLimit, 2) {
 		c.JSON(200, gin.H{"code": 400, "msg": c.ClientIP() + "发送频率过快"})
@@ -107,22 +126,18 @@ func SendMessageV2(c *gin.Context) {
 	}
 	var messageID uint
 	var faqReply models.Message
-	created := true
+	var created bool
+	var err error
 	if faqAnswer == "" {
-		messageID, err = models.CreateMessage(kefuInfo.Name, vistorInfo.VisitorId, content, cType, clientMessageID)
+		messageID, created, err = models.SaveMessage(kefuInfo.Name, visitorInfo.VisitorId, content, cType, clientMessageID)
 	} else {
-		messageID, faqReply, created, err = models.CreateFAQExchange(kefuInfo.Name, vistorInfo.VisitorId, content, faqAnswer, clientMessageID)
+		messageID, faqReply, created, err = models.CreateFAQExchange(kefuInfo.Name, visitorInfo.VisitorId, content, faqAnswer, clientMessageID)
 	}
-	if errors.Is(err, models.ErrFAQMessageConflict) {
-		c.JSON(200, gin.H{"code": 409, "msg": "消息已变化，请刷新后重试"})
-		return
-	}
-	if err != nil {
-		c.JSON(200, gin.H{"code": 500, "msg": "消息保存失败，请重试"})
+	if messageSaveFailed(c, err) {
 		return
 	}
 	if created {
-		guest, ok := ws.ClientList.Get(vistorInfo.VisitorId)
+		guest, ok := ws.ClientList.Get(visitorInfo.VisitorId)
 		if ok && guest != nil {
 			guest.Touch()
 		}
@@ -130,9 +145,9 @@ func SendMessageV2(c *gin.Context) {
 			Type: "message",
 			Data: ws.ClientMessage{
 				MessageId: messageID,
-				Avator:    vistorInfo.Avator,
-				Id:        vistorInfo.VisitorId,
-				Name:      vistorInfo.DisplayName(),
+				Avator:    visitorInfo.Avator,
+				Id:        visitorInfo.VisitorId,
+				Name:      visitorInfo.DisplayName(),
 				ToId:      kefuInfo.Name,
 				Content:   content,
 				Time:      time.Now().UTC().Format(time.RFC3339),
@@ -140,17 +155,15 @@ func SendMessageV2(c *gin.Context) {
 			},
 		}
 		str, _ := json.Marshal(msg)
-		ws.OneKefuMessage(kefuInfo.Name, str)
-		kefu, ok := ws.KefuList.Get(kefuInfo.Name)
-		if !ok || kefu == nil {
-			go SendNoticeEmail(kefuInfo.Name, content+"|"+vistorInfo.Name, content)
+		ws.BroadcastKefu(str, "")
+		if !ws.TeamOnline() {
+			go SendNoticeEmail(kefuInfo.Name, content+"|"+visitorInfo.Name, content)
 		}
 		if faqReply.ID == 0 {
-			go ws.VisitorAutoReply(vistorInfo, kefuInfo, content, messageID)
+			go ws.VisitorAutoReply(visitorInfo, kefuInfo, content, messageID)
 		} else {
-			ws.KefuMessage(vistorInfo.VisitorId, faqReply.Content, kefuInfo, faqReply.ID)
+			ws.KefuMessage(visitorInfo.VisitorId, faqReply.Content, kefuInfo, faqReply.ID, "")
 		}
-		go models.UpdateVisitorLastMessage(vistorInfo.VisitorId, content)
 	}
 	result := gin.H{"message_id": messageID}
 	if faqReply.ID != 0 {
@@ -162,7 +175,6 @@ func SendMessageV2(c *gin.Context) {
 }
 
 func SendKefuMessage(c *gin.Context) {
-	fromId, _ := c.Get("kefu_name")
 	toId := c.PostForm("to_id")
 	content := c.PostForm("content")
 	clientMessageID := messageIdempotencyKey(c)
@@ -173,12 +185,10 @@ func SendKefuMessage(c *gin.Context) {
 		})
 		return
 	}
-	var kefuInfo models.User
-	var vistorInfo models.Visitor
-	kefuInfo = models.FindUser(fromId.(string))
-	vistorInfo = models.FindVisitorByVistorId(toId)
+	kefuInfo := middleware.CurrentAgent(c)
+	visitorInfo := models.FindVisitorByVistorId(toId)
 
-	if kefuInfo.ID == 0 || vistorInfo.ID == 0 || (common.AppChatEnabled() && vistorInfo.ToId != kefuInfo.Name) {
+	if kefuInfo.ID == 0 || visitorInfo.ID == 0 {
 		c.JSON(200, gin.H{
 			"code": 400,
 			"msg":  "用户不存在",
@@ -186,39 +196,25 @@ func SendKefuMessage(c *gin.Context) {
 		return
 	}
 
-	if err := checkMessageUploads(content, vistorInfo.VisitorId); err != nil {
+	if err := checkMessageUploads(content, visitorInfo.VisitorId); err != nil {
 		c.JSON(403, gin.H{"code": 403, "msg": err.Error()})
 		return
 	}
-	if existing, found, err := models.FindMessageByClientID(clientMessageID); err != nil {
-		c.JSON(200, gin.H{"code": 500, "msg": "消息查询失败，请重试"})
-		return
-	} else if found {
-		if existing.KefuId != kefuInfo.Name || existing.VisitorId != vistorInfo.VisitorId || existing.MesType != "kefu" {
-			c.JSON(200, gin.H{"code": 409, "msg": "消息幂等键已被其他会话使用"})
-			return
-		}
-		c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"message_id": existing.ID}})
+	if _, handled := messageRetry(c, clientMessageID, kefuInfo.Name, visitorInfo.VisitorId, "kefu", false); handled {
 		return
 	}
-	if !tools.LimitFreqSingle("sendmessage:"+c.ClientIP(), 1, 2) {
-		c.JSON(200, gin.H{"code": 400, "msg": c.ClientIP() + "发送频率过快"})
+	if !tools.LimitFreqSingle("agent-message:"+kefuInfo.Name, 5, 2) {
+		c.JSON(200, gin.H{"code": 400, "msg": "发送频率过快，请稍后重试"})
 		return
 	}
-	messageID, err := models.CreateMessage(kefuInfo.Name, vistorInfo.VisitorId, content, "kefu", clientMessageID)
-	if err != nil {
-		c.JSON(200, gin.H{"code": 500, "msg": "消息保存失败，请重试"})
+	messageID, created, err := models.SaveMessage(kefuInfo.Name, visitorInfo.VisitorId, content, "kefu", clientMessageID)
+	if messageSaveFailed(c, err) {
 		return
 	}
-	//var msg TypeMessage
-
-	guest, ok := ws.ClientList.Get(vistorInfo.VisitorId)
-
-	if guest != nil && ok {
-		ws.VisitorMessage(vistorInfo.VisitorId, content, kefuInfo, messageID)
+	if created {
+		ws.VisitorMessage(visitorInfo.VisitorId, content, kefuInfo, messageID)
+		ws.KefuMessage(visitorInfo.VisitorId, content, kefuInfo, messageID, clientMessageID)
 	}
-	ws.KefuMessage(vistorInfo.VisitorId, content, kefuInfo, messageID)
-	go models.UpdateVisitorLastMessage(vistorInfo.VisitorId, content)
 	c.JSON(200, gin.H{
 		"code":   200,
 		"msg":    "ok",
@@ -270,12 +266,7 @@ func SendCloseMessageV2(c *gin.Context) {
 			c.JSON(200, gin.H{"code": 403, "msg": "无权操作该访客"})
 			return
 		}
-		err := ws.WriteJSON(oldUser, ws.TypeMessage{
-			Type: "force_close",
-			Data: visitorId,
-		})
-		oldUser.Conn.Close()
-		ws.ClientList.Delete(visitorId)
+		err := oldUser.CloseWith("force_close")
 		tools.Logger().Println("close_message", visitorId, err)
 	}
 	c.JSON(200, gin.H{
@@ -396,8 +387,7 @@ func GetMessagespages(c *gin.Context) {
 		pageSize = 20
 	}
 	queryPage := page
-	query := "message.visitor_id = ?"
-	args := []interface{}{visitorId}
+	var cursor uint
 	_, before := c.Request.URL.Query()["before_id"]
 	_, after := c.Request.URL.Query()["after_id"]
 	if before && after {
@@ -405,29 +395,32 @@ func GetMessagespages(c *gin.Context) {
 		return
 	}
 	if before || after {
-		key, operator := "before_id", " < "
+		key := "before_id"
 		if after {
-			key, operator = "after_id", " > "
+			key = "after_id"
 		}
 		id, err := strconv.ParseUint(c.Query(key), 10, 32)
 		if err != nil || id == 0 {
 			c.JSON(200, gin.H{"code": 400, "msg": key + "必须是正整数消息ID"})
 			return
 		}
-		query += " AND message.id" + operator + "?"
-		args = append(args, id)
+		cursor = uint(id)
 		queryPage = 1
 	}
-	count := models.CountMessage("visitor_id = ?", visitorId)
-	list := models.FindMessageByPage(uint(queryPage), uint(pageSize), after, query, args...)
-	c.JSON(200, gin.H{
-		"code": 200,
-		"msg":  "ok",
-		"result": gin.H{
-			"count":    count,
-			"page":     page,
-			"list":     list,
-			"pagesize": pageSize,
-		},
-	})
+	list, err := models.FindMessageByPage(visitorId, uint(queryPage), uint(pageSize), after, cursor)
+	if err != nil {
+		c.JSON(200, gin.H{"code": 500, "msg": "聊天记录加载失败，请重试"})
+		return
+	}
+	agent := c.GetString("kefu_name")
+	for _, item := range list {
+		if agent == "" || item.MesType != "kefu" || item.KefuId != agent {
+			item.ClientMessageID = nil
+		}
+	}
+	result := gin.H{"page": page, "list": list, "pagesize": pageSize}
+	if c.Query("skip_count") != "1" {
+		result["count"] = models.CountMessage("visitor_id = ?", visitorId)
+	}
+	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": result})
 }

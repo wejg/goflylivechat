@@ -11,7 +11,7 @@ import (
 	"goflylivechat/common"
 )
 
-func TestVisitorHeartbeatReportsAssignedAgentPresence(t *testing.T) {
+func TestVisitorHeartbeatReportsTeamPresence(t *testing.T) {
 	const agent = "heartbeat-presence-test-agent"
 	connected := make(chan *User, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -19,7 +19,7 @@ func TestVisitorHeartbeatReportsAssignedAgentPresence(t *testing.T) {
 		if err != nil {
 			return
 		}
-		connected <- &User{Conn: conn, To_id: agent}
+		connected <- &User{Conn: conn, To_id: "different-agent"}
 	}))
 	defer server.Close()
 	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
@@ -28,18 +28,16 @@ func TestVisitorHeartbeatReportsAssignedAgentPresence(t *testing.T) {
 	}
 	defer client.Close()
 	visitor := <-connected
-	defer visitor.Conn.Close()
+	stopWriter := visitor.StartWriter(true)
+	defer stopWriter()
 	defer KefuList.Delete(agent)
-	go WsServerBackend()
 	for _, online := range []bool{false, true, false} {
 		if online {
 			KefuList.Set(agent, &User{Conn: visitor.Conn})
 		} else {
 			KefuList.Delete(agent)
 		}
-		if !enqueueMessage(&Message{user: visitor, content: []byte(`{"type":"ping"}`)}) {
-			t.Fatal("heartbeat queue full")
-		}
+		visitor.handleFrame([]byte(`{"type":"ping"}`), true)
 		client.SetReadDeadline(time.Now().Add(time.Second))
 		var reply struct {
 			Type string `json:"type"`

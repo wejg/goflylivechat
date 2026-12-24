@@ -28,7 +28,7 @@ func TestPrivateUploadFollowsConversationOwnership(t *testing.T) {
 		visitor, agent string
 		want           bool
 	}{
-		{visitor.VisitorId, "", true}, {"other", "", false}, {"", "agent-a", true}, {"", "agent-b", false}, {"", "", false},
+		{visitor.VisitorId, "", true}, {"other", "", false}, {"", "agent-a", true}, {"", "agent-b", true}, {"", "", false},
 	} {
 		got, err := CanReadPrivateUpload(upload.ID, tc.visitor, tc.agent)
 		if err != nil || got != tc.want {
@@ -38,8 +38,8 @@ func TestPrivateUploadFollowsConversationOwnership(t *testing.T) {
 	if err := DB.Model(&visitor).Update("to_id", "agent-b").Error; err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := CanReadPrivateUpload(upload.ID, "", "agent-a"); got {
-		t.Fatal("previous agent retained attachment access after transfer")
+	if got, _ := CanReadPrivateUpload(upload.ID, "", "agent-a"); !got {
+		t.Fatal("previous agent lost attachment access after transfer")
 	}
 	if got, _ := CanReadPrivateUpload(upload.ID, "", "agent-b"); !got {
 		t.Fatal("new agent cannot read attachment")

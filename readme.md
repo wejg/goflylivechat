@@ -127,15 +127,25 @@ docker compose -p goflylivechat -f docker-compose.yml -f compose.production.yml 
 
 离线验证：`python3 -m unittest discover -s tests -p 'deploy_linux_test.py' -v`。
 
+### 客服登录有效期
+
+客服登录和每次成功续期后有效 30 天。打开可见的后台页面或在其中点击、输入、滚动会触发续期，连续操作时每分钟最多成功续期一次。后台轮询、WebSocket 心跳和收到访客消息不会续期。连续 30 天没有成功续期需重新登录。旧版凭证仍按原 24 小时期限校验，在过期前刷新新版后台即可续期。App 访客会话不受影响。
+
+### 共享会话
+
+所有有效客服账号共享在线和最近访客、历史消息、会话附件及未读状态。客服各自登录后可同时回复同一访客，消息记录实际回复人。访客的原始接入账号仍用于路由和自动回复配置。访客只能查看自己的会话。
+
+升级前请核对已有客服账号，尤其是过去允许自行注册时创建的账号。升级后登录页不再提供注册，管理员（用户 ID 为 1）可在“设置 → 添加客服”创建账号。请勿多人共用同一账号，新聊天连接会替换旧连接。
+
 ### Unread messages
 
 The online and recent visitor lists show unread incoming message counts; the Chat menu shows their total, including offline visitors. Counts are stored in the database and restored after refreshing or signing in again. Opening a conversation marks incoming messages through its newest displayed message ID as read. Messages received while the chat is hidden stay unread. Existing messages whose database status is still `unread` are included in the initial counts.
 
-访客列表上方的“一键已读”会将当前客服未读汇总中的访客来信批量设为已读，包括离线访客，并刷新访客角标和聊天入口总数；其他客服的会话、客服发出的消息及汇总之后新到的消息保持原状态。操作失败时保留未读提示，可重试。
+访客列表上方的“一键已读”会将团队未读汇总中的访客来信批量设为已读，包括离线访客，并刷新访客角标和聊天入口总数；其他客服同步更新未读数，客服发出的消息及汇总之后新到的消息保持原状态。操作失败时保留未读提示，可重试。
 
-客服离线时，同一访客在当前客服人工回复前仅收到一次离线提醒；刷新、重连、服务重启及继续留言不会重复提醒。人工回复后，下一轮离线留言可以再次提醒；关键词自动回复不会重置这一轮咨询，自动回复也不会清除用户来信的未读状态。仍使用后台配置的离线文案，客服在线状态仍以 WebSocket 连接为准。
+所有客服离线时，同一访客在任一客服人工回复前仅收到一次离线提醒；刷新、重连、服务重启及继续留言不会重复提醒。人工回复后，下一轮离线留言可以再次提醒；关键词自动回复不会重置这一轮咨询，自动回复也不会清除用户来信的未读状态。仍使用后台配置的离线文案，客服在线状态仍以 WebSocket 连接为准。
 
-With a customer service token, `GET /message_unread` returns `result.counts` keyed by visitor ID and `result.total`. `GET /message_status?visitor_id=...` returns the authenticated recipient's incoming unread count. `POST /message_status` requires `visitor_id` and a positive `last_message_id`; it marks only incoming messages through that ID as read. Both message-status endpoints also accept the visitor's own token, with the direction reversed, and enforce conversation ownership.
+With a customer service token, `GET /message_unread` returns `result.counts` keyed by visitor ID and `result.total`. `GET /message_status?visitor_id=...` returns the authenticated recipient's incoming unread count. `POST /message_status` requires `visitor_id` and a positive `last_message_id`; it marks only incoming messages through that ID as read. Both message-status endpoints also accept the visitor's own token, with the direction reversed, and restrict visitors to their own conversation.
 
 ### Customer Service Integration
 Chat Link

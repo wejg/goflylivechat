@@ -29,7 +29,7 @@ func GetNotice(c *gin.Context) {
 			"offline":      offlineMessage.ConfValue,
 			"avatar":       user.Avator,
 			"nickname":     user.Nickname,
-			"online":       ws.IsKefuOnline(user.Name),
+			"online":       ws.TeamOnline(),
 			"service_open": common.IsServiceTime(time.Now()),
 			"allNotice":    allNotice.ConfValue,
 		},

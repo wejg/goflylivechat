@@ -30,3 +30,15 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		t.Fatalf("expected empty registry, got %d", r.Len())
 	}
 }
+
+func TestDelayedDisconnectKeepsReplacement(t *testing.T) {
+	r := New[*int]()
+	first, next := new(int), new(int)
+	r.Set("agent", first)
+	if r.Set("agent", next) != first || r.DeleteIf("agent", first) {
+		t.Fatal("stale connection removed its replacement")
+	}
+	if !r.DeleteIf("agent", next) || r.Len() != 0 {
+		t.Fatal("current connection not removed")
+	}
+}

@@ -3,6 +3,7 @@ package controller
 import (
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
+	"goflylivechat/middleware"
 	"goflylivechat/models"
 	"goflylivechat/tools"
 	"goflylivechat/ws"
@@ -103,8 +104,7 @@ func PostKefuClient(c *gin.Context) {
 	})
 }
 func GetKefuInfo(c *gin.Context) {
-	kefuName, _ := c.Get("kefu_name")
-	user := models.FindUser(kefuName.(string))
+	user := middleware.CurrentAgent(c)
 	info := make(map[string]interface{})
 	info["avator"] = user.Avator
 	info["username"] = user.Name
@@ -212,10 +212,10 @@ func PostKefuRegister(c *gin.Context) {
 	nickname := c.PostForm("nickname")
 	avatar := "/static/images/4.jpg"
 
-	if name == "" || password == "" {
+	if n := utf8.RuneCountInString(name); n < 2 || n > 20 || utf8.RuneCountInString(password) < 8 || len(password) > 72 || nickname == "" || utf8.RuneCountInString(nickname) > 50 {
 		c.JSON(http.StatusOK, gin.H{
 			"code":   400,
-			"msg":    "All fields are required",
+			"msg":    "账号需 2–20 个字符，昵称需 1–50 个字符，密码至少 8 个字符且不超过 72 字节",
 			"result": nil,
 		})
 		return
@@ -225,7 +225,7 @@ func PostKefuRegister(c *gin.Context) {
 	if existingUser.Name != "" {
 		c.JSON(http.StatusOK, gin.H{
 			"code":   409,
-			"msg":    "Username already exists",
+			"msg":    "客服账号已存在",
 			"result": nil,
 		})
 		return
@@ -235,16 +235,16 @@ func PostKefuRegister(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":   500,
-			"msg":    "Registration Failed",
+			"msg":    "添加客服失败，请重试",
 			"result": nil,
 		})
 		return
 	}
-	userID := models.CreateUser(name, hashed, avatar, nickname)
-	if userID == 0 {
+	userID, err := models.CreateUser(name, hashed, avatar, nickname)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code":   500,
-			"msg":    "Registration Failed",
+			"msg":    "添加客服失败，请重试",
 			"result": nil,
 		})
 		return
@@ -252,7 +252,7 @@ func PostKefuRegister(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,
-		"msg":  "Registration successful",
+		"msg":  "客服已添加",
 		"result": gin.H{
 			"user_id": userID,
 		},

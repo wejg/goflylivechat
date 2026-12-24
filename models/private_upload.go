@@ -51,7 +51,7 @@ func CanReadPrivateUpload(id, visitorID, agentID string) (bool, error) {
 		return upload.AgentID == agentID, nil
 	}
 	var visitor Visitor
-	err := DB.Where("visitor_id=? AND to_id=?", upload.VisitorID, agentID).First(&visitor).Error
+	err := DB.Where("visitor_id=?", upload.VisitorID).First(&visitor).Error
 	if gorm.IsRecordNotFoundError(err) {
 		return false, nil
 	}

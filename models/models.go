@@ -50,9 +50,11 @@ func Connect() error {
 	db.SingularTable(true)
 	debugSQL, _ := strconv.ParseBool(os.Getenv("GOFLY_DB_LOG"))
 	db.LogMode(debugSQL)
-	db.DB().SetMaxIdleConns(10)
-	db.DB().SetMaxOpenConns(100)
-	db.DB().SetConnMaxLifetime(59 * time.Second)
+	// Reuse connections between bursts and release them when traffic subsides.
+	db.DB().SetMaxOpenConns(32)
+	db.DB().SetMaxIdleConns(32)
+	db.DB().SetConnMaxIdleTime(59 * time.Second)
+	db.DB().SetConnMaxLifetime(5 * time.Minute)
 	DB = db
 	Migrate()
 	LoadConfigs()

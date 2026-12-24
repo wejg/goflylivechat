@@ -8,7 +8,8 @@ function chat(kind = 'visitor', options = {}) {
     const requests = [], errors = [], revoked = [], timers = new Map();
     let nextTimer = 0;
     const html = fs.readFileSync(path.join(__dirname, `../static/templates/${kind === 'agent' ? 'chat_main' : 'chat_page'}.html`), 'utf8');
-    const script = html.match(kind === 'agent' ? /<script>\s*(var app=new Vue[\s\S]*?)<\/script>/ : /<script>\s*(new Vue\([\s\S]*?)<\/script>/)[1];
+    const script = kind === 'agent' ? html.match(/<script>\s*(var app=new Vue[\s\S]*?)<\/script>/)[1]
+        : fs.readFileSync(path.join(__dirname, '../static/js/visitor-chat.js'), 'utf8');
     function jquery() { return { append() {}, scrollTop() {}, 0: { scrollHeight: 0 } }; }
     jquery.ajax = request => requests.push(request);
     jquery.post = (url, data, success) => requests.push({ url, data, success });
@@ -28,7 +29,7 @@ function chat(kind = 'visitor', options = {}) {
         },
         getWsBaseUrl: () => 'ws://localhost',
         localStorage: { getItem: () => 'test-token' },
-        replaceContent: value => value,
+        replaceContent: value => value, filter: file => file.type === "image/png",
         formatDate: vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/js/functions.js'), 'utf8') + '; formatDate', { document: {} }),
         getQuery: () => '',
         b64ToUtf8: value => Buffer.from(value, 'base64').toString('utf8'),
@@ -37,7 +38,7 @@ function chat(kind = 'visitor', options = {}) {
         CustomEvent: class {},
         KEFU_ID: options.kefu || 'qa-agent',
         APP_CHAT_ENABLED: !!options.app,
-        ReconnectingWebSocket: class { close() {} },
+        ChatSocket: class { close() {} connect() {} send() {} },
         WebSocket: {OPEN:1}, setInterval: () => 1,
         URL: {createObjectURL:()=>'blob:test-preview',revokeObjectURL:url=>revoked.push(url)},
         FormData: class { constructor(){this.values=[];} append(...args){this.values.push(args);} },
@@ -47,12 +48,13 @@ function chat(kind = 'visitor', options = {}) {
         clearInterval() {}, setTimeout(fn) { timers.set(++nextTimer,fn); return nextTimer; },
         clearTimeout(id) { timers.delete(id); }, console: { log() {} }, notify() {}, flashTitle() {}, $: jquery,
     });
+    context.window.chatSession={then(success){requests.push({url:'/visitor/session',success,error:xhr=>success({code:xhr.status})});}};
     const result = vm.runInContext(script, context);
     const app = kind === 'agent' ? context.app : result;
     const initConn=app.initConn;
     Object.assign(app, {
         $set: (object, key, value) => { object[key] = value; },
-        $message: value => errors.push(value),
+        $message: value => errors.push(value), showWarning: value=>errors.push(value),
         $nextTick:callback=>callback(),
         $refs:{composer:{focus(){},blur(){},style:{},scrollHeight:42}},
         scrollBottom() {}, sendSound() {}, alertSound() {}, initConn() {}, setCache() {},
@@ -350,13 +352,14 @@ for (const [name, initialId, expected] of [['explicit identity overrides cache',
     });
 }
 
-test('socket open loads history once and reconnect exposes all missed pages without losing concurrent replies', () => {
+test('authenticated history starts before socket open and reconnect fills missed pages alongside concurrent replies', () => {
     const c = chat();
     c.app.getUserInfo();
     finish(c.requests[0], { code: 200, result: { visitor_id: 'a', to_id: 'qa-agent', token: 'visitor-token' } });
-    assert.equal(c.requests.filter(request => request.url === '/2/messagesPages').length, 0);
+    const first=c.history();
+    assert.equal(first.headers.token, 'visitor-token');
     c.app.OnOpen();
-    assert.equal(c.history().headers.token, 'visitor-token');
+    assert.equal(c.history(),first);
     history(c.history(), [5, 4, 3, 2, 1]);
     c.app.OnClose();
     c.app.OnOpen();
@@ -943,4 +946,236 @@ test('App FAQ is outside chat history and uses the same real presence node as th
     assert.equal(c.app.chatTitle, '客服离线，可留言');
     c.app.setAgentPresence(true);
     assert.equal(c.app.chatTitle, '客服在线');
+});
+
+test('agent displays immediately and reconciles an echo before a lost HTTP response', () => {
+    const c=chat('agent');
+    c.app.messageContent='one';
+    c.app.chatToUser();
+    const request=c.requests[0];
+    assert.equal(c.app.msgList[0].sending,true);
+    assert.equal(c.app.messageContent,'');
+    c.app.OnMessage({data:JSON.stringify({type:'message',data:{
+        id:'a',message_id:31,client_message_id:request.data.client_message_id,content:'one',is_kefu:'yes'
+    }})});
+    c.app.messageContent='new draft';
+    fail(request);
+    assert.deepEqual(ids(c.app),[31]);
+    assert.equal(c.app.messageContent,'new draft');
+    assert.equal(c.errors.length,0);
+    assert.equal(c.app.sendDisabled,false);
+});
+
+test('agent retries with the same key and reconciles a late echo', () => {
+    const c=chat('agent');
+    c.app.messageContent='retry';
+    c.app.chatToUser();
+    fail(c.requests[0]);
+    const item=c.app.msgList[0];
+    assert.equal(item.failed,true);
+    c.app.messageContent='another';
+    c.app.sendReply(item);
+    assert.equal(c.requests[1].data.client_message_id,c.requests[0].data.client_message_id);
+    finish(c.requests[1],{code:200,result:{message_id:42}});
+    c.receive(42,'retry');
+    assert.deepEqual(ids(c.app),[42]);
+    assert.equal(c.app.messageContent,'another');
+});
+
+test('agent history reconciles a lost reply after switching without mixing conversations', () => {
+    const c=chat('agent');
+    c.app.messageContent='saved';
+    c.app.chatToUser();
+    const send=c.requests[0];
+    c.app.talkTo('b','B');
+    c.app.messageContent='draft B';
+    fail(send);
+    assert.equal(c.app.messageContent,'draft B');
+    assert.deepEqual(ids(c.app),[]);
+    c.app.talkTo('a','A');
+    assert.equal(c.app.msgList[0].failed,true);
+    assert.equal(c.history().data.skip_count,1);
+    finish(c.history(),{code:200,result:{list:[{...message(7),content:'saved',client_message_id:send.data.client_message_id}]}});
+    assert.deepEqual(ids(c.app),[7]);
+    assert.equal(c.app.outbox.length,0);
+    c.app.talkTo('b','B');
+    assert.equal(c.app.messageContent,'draft B');
+});
+
+test('late confirmation clears only the automatically restored draft', () => {
+    for (const next of ['', 'new reply']) {
+        const c=chat('agent');
+        c.app.messageContent='delayed';
+        c.app.chatToUser();
+        const send=c.requests[0];
+        fail(send);
+        if(next) c.app.messageContent=next;
+        c.app.confirmReply('a',send.data.client_message_id,88);
+        assert.equal(c.app.messageContent,next);
+        assert.deepEqual(ids(c.app),[88]);
+    }
+});
+
+test('socket registration checks the first snapshot and only reloads a missing message', () => {
+    for(const inFlight of [true,false]){
+        for(const marker of [3,4]){
+            const c=chat('visitor',{app:true});
+            c.app.getAppSession();
+            finish(c.requests[0],{code:200,result:{visitor_id:'a',to_id:'qa-agent'}});
+            const initial=c.history();
+            if(!inFlight) history(initial,[3,2]);
+            c.app.OnOpen();
+            c.app.OnMessage({data:JSON.stringify({type:'historySync',data:marker})});
+            if(inFlight) history(initial,[3,2]);
+            assert.equal(c.requests.filter(r=>r.url==='/2/messagesPages').length,marker===3?1:2);
+            if(marker===4){
+                c.receive(5);
+                history(c.history(),[4,3,2]);
+                assert.deepEqual(ids(c.app),[2,3,4,5]);
+            }
+        }
+    }
+});
+
+test('rejected App session never loads history and closes its connection',()=>{
+    const c=chat('visitor',{app:true});
+    let closes=0;
+    c.app.socket.close=()=>closes++;
+    c.app.getAppSession();
+    finish(c.requests[0],{code:401});
+    assert.equal(c.app.sessionFailed,true);
+    assert.equal(c.app.sendDisabled,true);
+    assert.equal(closes,1);
+    assert.equal(c.history(),undefined);
+});
+
+test('agent drafts stay bounded and can swap at capacity without losing text',()=>{
+    const c=chat('agent'), a=c.app;
+    for(let i=0;i<100;i++) a.drafts.set('saved'+i,'text'+i);
+    a.messageContent='in progress';
+    a.talkTo('new');
+    assert.equal(c.errors.length,1);
+    assert.equal(a.currentGuest,'a');
+    assert.equal(a.messageContent,'in progress');
+    a.talkTo('saved1');
+    assert.equal(a.drafts.size,100);
+    assert.equal(a.messageContent,'text1');
+    assert.equal(a.drafts.has('saved1'),false);
+    a.messageContent='';
+    a.talkTo('a');
+    assert.equal(a.drafts.size,99);
+    assert.equal(a.messageContent,'in progress');
+});
+
+test('agent image and file pickers reuse inputs and keep draft separate from the reply',()=>{
+    for(const image of [true,false]){
+        const c=chat('agent'), a=c.app;
+        const file={type:image?'image/png':'text/plain'}, input={files:[file],value:'previous'};
+        a.messageContent='untouched draft';
+        a.pickUpload({target:input},image);
+        assert.equal(input.value,'');
+        assert.equal(a.sendDisabled,true);
+        const upload=c.requests[0];
+        assert.equal(upload.url,image?'/uploadimg':'/uploadfile');
+        assert.equal(upload.data.values[0][0],image?'imgfile':'realfile');
+        assert.equal(upload.data.values[1][1],'a');
+        finish(upload,{code:200,result:{name:'x',path:'attachments/local',size:10,ext:'.txt'}});
+        const reply=c.requests[1];
+        assert.equal(reply.data.to_id,'a');
+        assert.match(reply.data.content,image?/^img\[\/attachments\/local\]$/:/^attachment\[.*local/);
+        assert.equal(a.messageContent,'untouched draft');
+        finish(reply,{code:200,result:{message_id:1}});
+        assert.equal(a.sendDisabled,false);
+    }
+});
+
+test('agent upload failure and switching conversations never send a stale attachment',()=>{
+    const c=chat('agent'), a=c.app;
+    const paste=()=>a.onPasteUpload({clipboardData:{items:[{type:'image/png',getAsFile:()=>({type:'image/png'})}]}});
+    paste();paste();
+    assert.equal(c.requests.length,1);
+    fail(c.requests[0]);
+    assert.equal(a.sendDisabled,false);
+    paste();
+    a.talkTo('b');
+    a.messageContent='for b';
+    finish(c.requests[1],{code:200,result:{path:'attachments/previous'}});
+    assert.equal(c.requests.some(r=>r.url==='/kefu/message'),false);
+    assert.equal(a.messageContent,'for b');
+    assert.equal(a.uploadingTo,'');
+    assert.equal(c.errors.length,2);
+});
+
+test('unrelated broadcasts neither scroll nor mutate the active message window',()=>{
+    const c=chat('agent');
+    c.app.scrollBottom=()=>assert.fail('off-screen conversation scrolled');
+    c.app.users=[{uid:'b'}];
+    c.app.OnMessage({data:JSON.stringify({type:'message',data:{id:'b',message_id:21,content:'another',is_kefu:'no'}})});
+    assert.equal(c.app.users[0].last_message,'another');
+    assert.equal(c.app.msgList.length,0);
+    assert.equal(c.requests[0].url,'/message_unread');
+});
+
+test('visitor login timeout does not open an unauthenticated socket or history',()=>{
+    const c=chat();
+    c.app.initConn=()=>assert.fail('unexpected connection');
+    c.app.getUserInfo();
+    assert.equal(c.requests[0].timeout,12000);
+    fail(c.requests[0]);
+    assert.equal(c.app.loadFailed,true);
+    assert.equal(c.app.sendDisabled,true);
+    assert.equal(c.history(),undefined);
+});
+
+test('agent overlapping online refreshes wait for one follow-up even on failure',()=>{
+    const c=chat('agent');
+    c.app.getOnlineVisitors();c.app.getOnlineVisitors();c.app.getOnlineVisitors();
+    assert.equal(c.requests.length,1);
+    fail(c.requests[0]);
+    assert.equal(c.requests.length,2);
+    finish(c.requests[1],{code:200,result:[{uid:'last'}]});
+    assert.equal(c.app.users[0].uid,'last');
+    assert.equal(c.requests.length,2);
+});
+
+test('uploaded image previews have a byte budget without losing saved images or an open viewer',()=>{
+    const c=chat();
+    c.app.msgList=Array.from({length:4},(_,i)=>({
+        preview:'blob:'+i, previewSize:10*1024*1024, content:'img[/attachments/'+i+']'
+    }));
+    c.app._messagePreviews=new Set(c.app.msgList.map(m=>m.preview));
+    c.app.imageViewer='blob:1';
+    c.app.releaseMessagePreviews();
+    assert.deepEqual(c.app.msgList.map(m=>m.preview),['','','blob:2','blob:3']);
+    assert.equal(c.app.msgList[0].content,'img[/attachments/0]');
+    assert.deepEqual(c.revoked,['blob:0']);
+    c.app.imageViewer='';
+    c.app.releaseMessagePreviews();
+    assert.deepEqual(c.revoked,['blob:0','blob:1']);
+});
+
+test('agent loads inbox once on prompt handshake and falls back to HTTP if the socket is slow',()=>{
+    for(const delayed of [false,true]){
+        const c=chat('agent');
+        c.app.currentGuest='';
+        c.connect();
+        if(!delayed) c.app.socket.onopen();
+        c.runTimers();
+        assert.equal(c.requests.filter(r=>r.url==='/visitors_kefu_online').length,1);
+        assert.equal(c.requests.filter(r=>r.url==='/message_unread').length,1);
+    }
+});
+
+test('an old inbox snapshot cannot reverse newer online, offline or preview events',()=>{
+    const c=chat('agent');
+    c.app.users=[{uid:'old'},{uid:'b'}];
+    c.app.getOnlineVisitors();
+    const receive=(type,data)=>c.app.OnMessage({data:JSON.stringify({type,data})});
+    receive('userOffline',{uid:'old'});
+    receive('userOnline',{uid:'new',username:'new'});
+    receive('message',{id:'b',message_id:31,content:'live preview',is_kefu:'yes'});
+    finish(c.requests[0],{code:200,result:[{uid:'old'},{uid:'b',last_message:'old preview'}]});
+    assert.deepEqual(Array.from(c.app.users,row=>row.uid),['new','b']);
+    assert.equal(c.app.users[1].last_message,'live preview');
+    assert.equal(c.app._onlineLoading,null);
 });

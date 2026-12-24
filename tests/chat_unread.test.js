@@ -20,7 +20,7 @@ function chat(server = { messages: [], nextId: 1 }) {
         requests.push(request);
         if (request.url === '/message_unread') {
             request.reply = { code: 200, result: summary() };
-            if (!server.deferUnread) request.success(request.reply);
+            if (!server.deferUnread) { request.success(request.reply); request.complete(); }
         }
         if (request.url === '/message_status') {
             if (server.failRead) return request.success({ code: 500, msg: 'test database write failed' });
@@ -225,8 +225,13 @@ test('an old summary response cannot resurrect a cleared unread count', () => {
     c.app.getUnreadMessages();
     const old = c.requests.at(-1);
     c.app.talkTo('b', 'Guest');
+    const before = c.notifications.length;
+    old.success(old.reply);
+    assert.equal(c.notifications.length, before);
+    old.complete();
     const latest = c.requests.at(-1);
-    latest.success(latest.reply); old.success(old.reply);
+    assert.notEqual(latest,old);
+    latest.success(latest.reply); latest.complete();
     assert.equal(c.count(), 0);
 });
 
@@ -251,4 +256,35 @@ test('new messages remain unread while the selected conversation is scrolled int
     assert.equal(c.server.messages[0].status,'unread');
     c.app.showLatestMessages();
     assert.equal(c.count('a'),0);
+});
+
+test('30 incoming messages during one summary require only one trailing refresh', () => {
+    const c = chat();
+    c.server.deferUnread = true;
+    for (let i = 0; i < 30; i++) c.receive();
+    assert.equal(c.requests.length, 1);
+    c.server.deferUnread = false;
+    c.requests[0].complete();
+    assert.equal(c.requests.length, 2);
+    assert.equal(c.count(), 30);
+});
+
+test('replying after a read does not send another read or summary', () => {
+    const c = chat();
+    c.receive('a');
+    c.requests.length = 0;
+    c.receive('a', 'yes');
+    c.app.readCurrentMessages();
+    assert.equal(c.requests.length, 0);
+});
+
+test('team read refreshes badges without clearing later visitor messages', () => {
+    const a = chat(), b = chat(a.server);
+    a.receive(); b.app.getUnreadMessages();
+    assert.equal(b.count(), 1);
+    a.app.markAllMessagesRead();
+    a.receive('offline');
+    b.app.OnMessage({data: JSON.stringify({type: 'teamRead'})});
+    assert.equal(b.count(), 0);
+    assert.equal(b.count('offline'), 1);
 });

@@ -97,7 +97,7 @@ func privateUploadPath(c *gin.Context, filePath, name string) (string, bool) {
 	visitorID, agentID := stringActor(v), stringActor(a)
 	if agentID != "" {
 		visitorID = c.PostForm("visitor_id")
-		if visitorID != "" && models.FindVisitorByVistorId(visitorID).ToId != agentID {
+		if visitorID != "" && models.FindVisitorByVistorId(visitorID).ID == 0 {
 			c.JSON(403, gin.H{"code": 403, "msg": "无权上传到该会话"})
 			return "", false
 		}

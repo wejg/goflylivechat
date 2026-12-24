@@ -12,52 +12,6 @@ import (
 	"time"
 )
 
-//	func PostVisitor(c *gin.Context) {
-//		name := c.PostForm("name")
-//		avator := c.PostForm("avator")
-//		toId := c.PostForm("to_id")
-//		id := c.PostForm("id")
-//		refer := c.PostForm("refer")
-//		city := c.PostForm("city")
-//		client_ip := c.PostForm("client_ip")
-//		if name == "" || avator == "" || toId == "" || id == "" || refer == "" || city == "" || client_ip == "" {
-//			c.JSON(200, gin.H{
-//				"code": 400,
-//				"msg":  "error",
-//			})
-//			return
-//		}
-//		kefuInfo := models.FindUser(toId)
-//		if kefuInfo.ID == 0 {
-//			c.JSON(200, gin.H{
-//				"code": 400,
-//				"msg":  "用户不存在",
-//			})
-//			return
-//		}
-//		models.CreateVisitor(name, avator, c.ClientIP(), toId, id, refer, city, client_ip)
-//
-//		userInfo := make(map[string]string)
-//		userInfo["uid"] = id
-//		userInfo["username"] = name
-//		userInfo["avator"] = avator
-//		msg := TypeMessage{
-//			Type: "userOnline",
-//			Data: userInfo,
-//		}
-//		str, _ := json.Marshal(msg)
-//		kefuConns := kefuList[toId]
-//		if kefuConns != nil {
-//			for k, kefuConn := range kefuConns {
-//				log.Println(k, "xxxxxxxx")
-//				kefuConn.WriteMessage(websocket.TextMessage, str)
-//			}
-//		}
-//		c.JSON(200, gin.H{
-//			"code": 200,
-//			"msg":  "ok",
-//		})
-//	}
 func PostVisitorLogin(c *gin.Context) {
 	if common.AppChatEnabled() {
 		c.JSON(403, gin.H{"code": 403, "msg": "请从 App 内进入客服"})
@@ -140,8 +94,8 @@ func PostVisitorLogin(c *gin.Context) {
 	//各种通知
 	go SendNoticeEmail(kefuInfo.Name, visitor.Name, " incoming!")
 	//go SendAppGetuiPush(kefuInfo.Name, visitor.Name, visitor.Name+" incoming!")
-	go SendVisitorLoginNotice(kefuInfo.Name, visitor.Name, visitor.Avator, visitor.Name+" incoming!", visitor.VisitorId)
-	go ws.VisitorOnline(kefuInfo.Name, visitor)
+	go SendVisitorLoginNotice(visitor.Name, visitor.Avator, visitor.Name+" incoming!", visitor.VisitorId)
+	go ws.VisitorOnline("", visitor)
 
 	// 下发访客 token，后续取历史消息 / 未读数时用来证明「我就是这个访客」。
 	visitorToken, err := tools.MakeToken(map[string]interface{}{
@@ -173,16 +127,16 @@ func PostVisitorLogin(c *gin.Context) {
 }
 func GetVisitor(c *gin.Context) {
 	visitorId := c.Query("visitorId")
-	vistor := models.FindVisitorByVistorId(visitorId)
-	if common.AppChatEnabled() && !visitorScopeAllows(c, visitorId) {
+	visitor := models.FindVisitorByVistorId(visitorId)
+	if common.AppChatEnabled() && (c.GetString("kefu_name") == "" || visitor.ID == 0) {
 		c.JSON(403, gin.H{"code": 403, "msg": "无权访问该会话"})
 		return
 	}
-	vistor.Name = vistor.DisplayName()
+	visitor.Name = visitor.DisplayName()
 	c.JSON(200, gin.H{
 		"code":   200,
 		"msg":    "ok",
-		"result": vistor,
+		"result": visitor,
 	})
 }
 
@@ -197,38 +151,37 @@ func GetVisitor(c *gin.Context) {
 func GetVisitors(c *gin.Context) {
 	page, _ := strconv.Atoi(c.Query("page"))
 	pagesize, _ := strconv.Atoi(c.Query("pagesize"))
-	if pagesize == 0 {
+	if page < 1 {
+		page = 1
+	}
+	if pagesize < 1 {
 		pagesize = 10
 	}
-	kefuId, _ := c.Get("kefu_name")
-	vistors := models.FindVisitorsByKefuId(uint(page), uint(pagesize), kefuId.(string))
-	for i := range vistors {
-		vistors[i].Name = vistors[i].DisplayName()
+	if pagesize > 100 {
+		pagesize = 100
 	}
-	count := models.CountVisitorsByKefuId(kefuId.(string))
+	visitors := models.FindVisitors(uint(page), uint(pagesize))
+	for i := range visitors {
+		visitors[i].Name = visitors[i].DisplayName()
+	}
+	count := models.CountVisitors()
 	c.JSON(200, gin.H{
 		"code": 200,
 		"msg":  "ok",
 		"result": gin.H{
-			"list":     vistors,
+			"list":     visitors,
 			"count":    count,
-			"pagesize": common.PageSize,
+			"pagesize": pagesize,
 		},
 	})
 }
 
-// visitorScopeAllows 在 VisitorScope 放行后再确认归属：
-// 访客只能访问自己，客服只能访问分配给自己的访客。
-// 中间件已经保证两者必居其一，这里负责客服侧的归属判断。
+// 客服共享会话，访客仍只能访问自己的会话。
 func visitorScopeAllows(c *gin.Context, visitorID string) bool {
-	if id, ok := c.Get("visitor_id"); ok && id == visitorID {
-		return true
+	if id, ok := c.Get("visitor_id"); ok {
+		return visitorID != "" && id == visitorID
 	}
-	kefuName, ok := c.Get("kefu_name")
-	if !ok {
-		return false
-	}
-	return models.FindVisitorByVistorId(visitorID).ToId == kefuName
+	return c.GetString("kefu_name") != "" && models.FindVisitorByVistorId(visitorID).ID != 0
 }
 
 func GetVisitorMessageStatus(c *gin.Context) {
@@ -273,11 +226,15 @@ func MarkVisitorMessageRead(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 400, "msg": "last_message_id必须是已展示的消息ID"})
 		return
 	}
-	if err := models.ReadMessageByVisitorId(visitorID, incomingMessageType(c), uint(lastID)); err != nil {
+	changed, err := models.ReadMessageByVisitorId(visitorID, incomingMessageType(c), uint(lastID))
+	if err != nil {
 		c.JSON(200, gin.H{"code": 500, "msg": "更新已读消息失败"})
 		return
 	}
-	c.JSON(200, gin.H{"code": 200, "msg": "ok"})
+	if changed && c.GetString("kefu_name") != "" {
+		ws.NotifyRead(c.GetString("kefu_name"))
+	}
+	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"changed": changed}})
 }
 
 func incomingMessageType(c *gin.Context) string {
@@ -288,7 +245,7 @@ func incomingMessageType(c *gin.Context) string {
 }
 
 func GetKefuUnreadMessages(c *gin.Context) {
-	rows, err := models.FindKefuUnreadMessages(c.GetString("kefu_name"))
+	rows, err := models.FindKefuUnreadMessages()
 	if err != nil {
 		c.JSON(200, gin.H{"code": 500, "msg": "获取未读消息失败"})
 		return
@@ -317,10 +274,11 @@ func MarkKefuMessagesRead(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 400, "msg": "last_message_id必须是未读汇总的消息ID"})
 		return
 	}
-	if err := models.ReadKefuMessages(kefuName, uint(lastID)); err != nil {
+	if err := models.ReadKefuMessages(uint(lastID)); err != nil {
 		c.JSON(200, gin.H{"code": 500, "msg": "更新已读消息失败"})
 		return
 	}
+	ws.NotifyRead(kefuName)
 	c.JSON(200, gin.H{"code": 200, "msg": "ok"})
 }
 
@@ -330,11 +288,10 @@ func MarkKefuMessagesRead(c *gin.Context) {
 // @Failure 200 {object} controller.Response
 // @Router /visitors_kefu_online [get]
 func GetKefusVisitorOnlines(c *gin.Context) {
-	kefuName, _ := c.Get("kefu_name")
 	users := make([]*VisitorOnline, 0)
 	visitorIds := make([]string, 0)
 	for _, visitor := range ws.ClientList.Snapshot() {
-		if visitor.RouteTo() != kefuName {
+		if visitor == nil {
 			continue
 		}
 		userInfo := new(VisitorOnline)
@@ -346,7 +303,11 @@ func GetKefusVisitorOnlines(c *gin.Context) {
 	}
 
 	//查询最新消息
-	messages := models.FindLastMessage(visitorIds)
+	messages, err := models.FindLastMessage(visitorIds)
+	if err != nil {
+		c.JSON(200, gin.H{"code": 500, "msg": "在线访客消息加载失败"})
+		return
+	}
 	temp := make(map[string]string, 0)
 	for _, mes := range messages {
 		temp[mes.VisitorId] = mes.Content

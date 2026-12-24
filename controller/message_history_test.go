@@ -108,3 +108,40 @@ func TestHistoryAfterCursorReturnsNextMessagesInAscendingOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentBurstRetryAndHistoryWithoutTotal(t *testing.T) {
+	f := newTransferFixture(t)
+	send := func(i int) transferResponse {
+		return f.request(t, "POST", "/kefu/message", f.from.Name, url.Values{
+			"to_id": {f.visitor.VisitorId}, "content": {fmt.Sprint(i)},
+			"client_message_id": {fmt.Sprintf("%s-%d", f.visitor.VisitorId, i)},
+		})
+	}
+	var ids []uint
+	for i := 0; i < 5; i++ {
+		r := send(i)
+		if r.Code != 200 || r.Result.MessageID == 0 {
+			t.Fatal(r)
+		}
+		ids = append(ids, r.Result.MessageID)
+	}
+	if send(5).Code != 400 || send(0).Result.MessageID != ids[0] {
+		t.Fatal("burst limit or idempotent retry failed")
+	}
+	path := "/2/messagesPages?visitor_id=" + f.visitor.VisitorId
+	for _, suffix := range []string{"&skip_count=1", ""} {
+		r := f.request(t, "GET", path+suffix, f.from.Name, nil)
+		want := uint(5)
+		if suffix != "" {
+			want = 0
+		}
+		if r.Code != 200 || len(r.Result.List) != 5 || r.Result.Count != want {
+			t.Fatal(r)
+		}
+		for i, m := range r.Result.List {
+			if m.ID != ids[4-i] || m.Content != fmt.Sprint(4-i) || m.VisitorName != f.visitor.Name || m.KefuName != f.from.Nickname || m.ClientMessageID == nil || *m.ClientMessageID != fmt.Sprintf("%s-%d", f.visitor.VisitorId, 4-i) {
+				t.Fatalf("history mismatch: %+v", m)
+			}
+		}
+	}
+}

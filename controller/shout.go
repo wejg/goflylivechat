@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func SendVisitorLoginNotice(kefuName, visitorName, avator, content, visitorId string) {
+func SendVisitorLoginNotice(visitorName, avator, content, visitorId string) {
 	if !tools.LimitFreqSingle("sendnotice:"+visitorId, 1, 120) {
 		log.Println("SendVisitorLoginNotice limit")
 		return
@@ -25,7 +25,7 @@ func SendVisitorLoginNotice(kefuName, visitorName, avator, content, visitorId st
 		Data: userInfo,
 	}
 	str, _ := json.Marshal(msg)
-	ws.OneKefuMessage(kefuName, str)
+	ws.BroadcastKefu(str, "")
 }
 
 // SendNoticeEmail 用该客服自己配置的 SMTP 发送通知。

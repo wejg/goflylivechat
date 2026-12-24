@@ -265,3 +265,9 @@ func RevokeAppSession(hash string) error {
 	}
 	return DB.Model(&AppVisitorSession{}).Where("hash=? AND revoked_at IS NULL", hash).Update("revoked_at", time.Now()).Error
 }
+
+// PruneExpiredSessions touches only expired WebView credentials, never visitors or messages.
+func PruneExpiredSessions(now time.Time) (int64, error) {
+	result := DB.Exec("DELETE FROM visitor_session WHERE expires_at < ? ORDER BY expires_at, hash LIMIT 500", now.Add(-24*time.Hour))
+	return result.RowsAffected, result.Error
+}

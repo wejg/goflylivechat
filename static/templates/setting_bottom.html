@@ -15,6 +15,7 @@
             kefuInfo:{},
             modifyPass:{old_pass:"", new_pass:"", confirm_new_pass:""},
             passwordSaving:false,
+            creatingAgent:false,
             account: {
                 username: "",
                 password: "",
@@ -190,6 +191,9 @@
                 }
                 this.kefuInfo.avator = '/'+res.result.path;
             },
+            refreshUploadToken(){
+                this.kefuUploadToken=localStorage.getItem("token") || "";
+            },
             beforeAvatarUpload(file) {
                 var isLt2M = file.size / 1024 / 1024 < 1;
                 if (!isLt2M) {
@@ -212,6 +216,15 @@
                     message: "复制成功",
                     type: 'success'
                 });
+            },
+            createAgent(){
+                if(this.creatingAgent) return;
+                this.creatingAgent=true;
+                const {name,nickname,password}=this.kefuForm;
+                this.sendAjax("/register","POST",{username:name,nickname,password},()=>{
+                    this.kefuForm.name=this.kefuForm.nickname=this.kefuForm.password="";
+                    this.$message.success("客服已添加");
+                },()=>{this.creatingAgent=false;});
             },
             //获取客服信息
             getKefuInfo(){
@@ -263,7 +276,13 @@
             }
         },
 
+        beforeDestroy(){
+            window.removeEventListener('storage',this.refreshUploadToken);
+            window.removeEventListener('agent-renewed',this.refreshUploadToken);
+        },
         mounted:function(){
+            window.addEventListener('storage',this.refreshUploadToken);
+            window.addEventListener('agent-renewed',this.refreshUploadToken);
             var urlParam=this.GetRequest();
             if(urlParam!=""){
                 this.iframeUrl=urlParam;

@@ -3,13 +3,12 @@ package middleware
 import (
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
-	"goflylivechat/tools"
 )
 
 // VisitorScope 保护按 visitor_id 取数据的接口。
 //
 // 放行两种调用者：
-//  1. 持有效客服 JWT 的客服（可查自己负责的访客，由 handler 再校验归属）；
+//  1. 持有效客服 JWT 的客服（可查团队会话）；
 //  2. 持该 visitor_id 对应访客 token 的访客本人。
 //
 // visitor_id 会出现在 widget URL、Referer 和前端 localStorage 里，
@@ -26,21 +25,19 @@ func VisitorScope(c *gin.Context) {
 		return
 	}
 
-	token := c.GetHeader("token")
-	if token == "" {
-		token = c.Query("token")
-	}
-	claims := tools.ParseToken(token)
+	claims := requestClaims(c)
 	if claims == nil {
 		c.JSON(200, gin.H{"code": 401, "msg": "验证失败"})
 		c.Abort()
 		return
 	}
 
-	// 客服 token：放行，归属校验交给 handler。
+	// 客服 token：放行，复用客服有效期和账号校验。
 	if name, ok := claims["kefu_name"].(string); ok && name != "" {
-		c.Set("kefu_name", name)
-		c.Set("kefu_id", claims["kefu_id"])
+		requireAgent(c, claims)
+		if c.IsAborted() {
+			return
+		}
 		c.Next()
 		return
 	}

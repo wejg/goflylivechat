@@ -3,9 +3,9 @@ package middleware
 import (
 	"compress/gzip"
 	"github.com/gin-gonic/gin"
+	"io"
 	"net/http"
 	"strings"
-	"sync"
 )
 
 // 只压缩文本类资源；图片、音频、woff 本身已是压缩格式，再压一遍只费 CPU。
@@ -14,12 +14,14 @@ var compressibleExt = map[string]bool{
 	".svg": true, ".txt": true, ".xml": true, ".map": true,
 }
 
-var gzipPool = sync.Pool{
-	New: func() interface{} {
-		w, _ := gzip.NewWriterLevel(nil, gzip.DefaultCompression)
-		return w
-	},
-}
+// Each compressor retains a large dictionary. Keep a fixed budget even during bursts.
+var gzipPool = func() chan *gzip.Writer {
+	pool := make(chan *gzip.Writer, 8)
+	for i := 0; i < cap(pool); i++ {
+		pool <- gzip.NewWriter(io.Discard)
+	}
+	return pool
+}()
 
 type gzipWriter struct {
 	gin.ResponseWriter
@@ -27,48 +29,53 @@ type gzipWriter struct {
 }
 
 func (g *gzipWriter) Write(data []byte) (int, error) {
+	if g.writer == nil {
+		h := g.Header()
+		// JSON is written in one chunk; templates can start with a tiny HTML fragment.
+		if g.Written() || h.Get("Content-Encoding") != "" || h.Get("Content-Range") != "" ||
+			(len(data) < 1024 && !strings.HasPrefix(h.Get("Content-Type"), "text/html")) {
+			return g.ResponseWriter.Write(data)
+		}
+		select {
+		case g.writer = <-gzipPool:
+			g.writer.Reset(g.ResponseWriter)
+			h.Del("Content-Length")
+			h.Set("Content-Encoding", "gzip")
+		default:
+			return g.ResponseWriter.Write(data)
+		}
+	}
 	return g.writer.Write(data)
 }
 
 func (g *gzipWriter) WriteString(s string) (int, error) {
-	return g.writer.Write([]byte(s))
+	return g.Write([]byte(s))
 }
 
-// gin 的 Writer 默认会补 Content-Length，压缩后长度对不上，必须去掉。
-func (g *gzipWriter) WriteHeader(code int) {
-	g.Header().Del("Content-Length")
-	g.ResponseWriter.WriteHeader(code)
+func (g *gzipWriter) finish() {
+	if g.writer != nil {
+		_ = g.writer.Close()
+		g.writer.Reset(io.Discard)
+		gzipPool <- g.writer
+		g.writer = nil
+	}
 }
 
-// Gzip 压缩文本类静态资源。访客页要加载约 1MB 的 JS/CSS，
-// 压缩后可降到三分之一左右，这是嵌入式 widget 最直接的优化。
 func Gzip() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if c.Request.Method == http.MethodHead || c.GetHeader("Upgrade") != "" || c.GetHeader("Sec-Websocket-Key") != "" ||
+			strings.HasPrefix(c.Request.URL.Path, "/attachments/") || !shouldCompress(c.Request) {
+			c.Next()
+			return
+		}
+		c.Writer.Header().Add("Vary", "Accept-Encoding")
 		if !strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") {
 			c.Next()
 			return
 		}
-		// WebSocket 走 hijack，压缩会破坏握手。
-		if strings.EqualFold(c.GetHeader("Connection"), "upgrade") ||
-			c.GetHeader("Sec-Websocket-Key") != "" {
-			c.Next()
-			return
-		}
-		if strings.HasPrefix(c.Request.URL.Path, "/attachments/") || !shouldCompress(c.Request) {
-			c.Next()
-			return
-		}
-
-		gz := gzipPool.Get().(*gzip.Writer)
-		gz.Reset(c.Writer)
-		defer func() {
-			gz.Close()
-			gzipPool.Put(gz)
-		}()
-
-		c.Header("Content-Encoding", "gzip")
-		c.Header("Vary", "Accept-Encoding")
-		c.Writer = &gzipWriter{c.Writer, gz}
+		w := &gzipWriter{ResponseWriter: c.Writer}
+		c.Writer = w
+		defer w.finish()
 		c.Next()
 	}
 }
@@ -78,6 +85,5 @@ func shouldCompress(r *http.Request) bool {
 	if idx := strings.LastIndex(path, "."); idx != -1 {
 		return compressibleExt[strings.ToLower(path[idx:])]
 	}
-	// 无扩展名的是 HTML 页面和 JSON 接口，都值得压。
 	return true
 }

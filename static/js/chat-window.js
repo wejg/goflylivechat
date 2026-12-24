@@ -10,6 +10,84 @@
             older:overflow && direction!=='older', newer:overflow && direction==='older',
         };
     }
+    function pending(item){return item.sending || item.failed;}
+    const historyMethods={
+        sortMessages(){
+            const saved=this.msgList.filter(item=>!pending(item));
+            const ordered=saved.filter(item=>item.id).sort((a,b)=>a.id-b.id);
+            let index=0;
+            // Keep local notices in place and pending sends at the end.
+            this.msgList=saved.map(item=>item.id ? ordered[index++] : item).concat(this.msgList.filter(pending));
+        },
+        trimMessages(direction){
+            const cache=retain(this.msgList,direction);
+            this.msgList=cache.items;
+            if(cache.older) this.showLoadMore=true;
+            if(cache.newer){
+                this.hasNewer=true;
+                const saved=this.msgList.filter(item=>item.id && !pending(item));
+                if(saved.length) this.newerCursor=Math.min(saved[saved.length-1].id,this.newerCursor || Infinity);
+            }
+        },
+        historyPage(visitorId,direction){
+            const {page,pagesize}=this.messages;
+            const params={page,pagesize,skip_count:1,visitor_id:visitorId};
+            const newer=direction==='newer';
+            const latest=!newer && page===1;
+            const saved=this.msgList.filter(item=>!pending(item));
+            const persisted=saved.filter(item=>item.id);
+            if(persisted.length){
+                if(newer) params.after_id=this.newerCursor || persisted[persisted.length-1].id;
+                else if(!latest) params.before_id=persisted[0].id;
+            }
+            // A latest-page reload replaces only the snapshot taken before the request.
+            return {params,newer,latest,version:this.newerVersion,previous:latest ? new Set(saved) : null};
+        },
+        mergeHistory({params,newer,latest,version,previous},rows){
+            if(latest){
+                this.msgList=this.msgList.filter(item=>!previous.has(item));
+                this.newerCursor=0;
+            }
+            const seen=new Set(this.msgList.filter(item=>item.id).map(item=>item.id));
+            for(const item of rows){
+                if(latest || newer) this.newerCursor=Math.max(this.newerCursor || 0,item.id);
+                if(seen.has(item.id)) continue;
+                seen.add(item.id);
+                item.is_kefu=item.mes_type==='kefu';
+                item.avator=item.is_kefu ? item.kefu_avator : item.visitor_avator;
+                item.time=item.create_time;
+                this.formatHistoryItem(item);
+                this.msgList.push(item);
+            }
+            if(!newer){
+                this.showLoadMore=rows.length>=params.pagesize;
+                this.messages.page=params.page+1;
+            }
+            this.sortMessages();
+            this.trimMessages(newer || latest ? 'newer' : 'older');
+            if(latest || newer){
+                this.hasNewer=(newer && rows.length>=params.pagesize) || version!==this.newerVersion ||
+                    this.msgList.some(item=>item.id>this.newerCursor);
+            }
+            if(latest) this.scrollBottom(true);
+        },
+        scrollBottom(force){
+            if(force!==true && (!this.listAtBottom || this.hasNewer)) return;
+            this.$nextTick(()=>{
+                if(this.$refs && this.$refs.messageList) this.$refs.messageList.toBottom();
+            });
+        },
+        getNewerMessages(){
+            if(this.newerCursor===0) this.showLatestMessages();
+            else this.getHistoryMessage('newer');
+        },
+        showLatestMessages(){
+            this.messages.page=1;
+            this.historyLoading=false;
+            this.listAtBottom=true;
+            this.getHistoryMessage();
+        },
+    };
     function visibleRange(heights,scrollTop,height,overscan=4){
         let first=0,offset=0;
         while(first<heights.length && offset+heights[first]<=scrollTop){offset+=heights[first++];}
@@ -17,14 +95,17 @@
         while(end<heights.length && total<scrollTop+height){total+=heights[end++];}
         const start=Math.max(0,first-overscan);
         end=Math.min(heights.length,end+overscan);
-        return {start,end,top:heights.slice(0,start).reduce((a,b)=>a+b,0),bottom:heights.slice(end).reduce((a,b)=>a+b,0)};
+        let top=offset,bottom=0;
+        for(let i=start;i<first;i++) top-=heights[i];
+        for(let i=end;i<heights.length;i++) bottom+=heights[i];
+        return {start,end,top,bottom};
     }
     const component={
-        props:{items:{type:Array,required:true},older:Boolean,newer:Boolean,loading:Boolean},
+        props:{items:{type:Array,required:true},older:Boolean,newer:Boolean,loading:Boolean,inbox:Boolean},
         data(){return {range:{start:0,end:20,top:0,bottom:0}};},
         created(){
             this._sizes=new Map(); this._keys=new WeakMap(); this._sequence=0;
-            this._observed=new Set(); this._anchor=null; this._bottom=true;
+            this._observed=new Set(); this._anchor=null; this._bottom=!this.inbox;
             this._frame=0; this._settle=0; this._restoring=false; this._dead=false; this._edge='';
         },
         mounted(){
@@ -63,11 +144,12 @@
         updated(){this.schedule();},
         methods:{
             key(item){
+                if(this.inbox) return 'v'+item.uid;
                 if(item.id){return 'm'+item.id;}
                 if(!this._keys.has(item)){this._keys.set(item,'n'+(++this._sequence));}
                 return this._keys.get(item);
             },
-            heights(){return this.items.map(item=>this._sizes.get(this.key(item))||80);},
+            heights(){return this.items.map(item=>this._sizes.get(this.key(item)) || (this.inbox ? 68 : 80));},
             olderHeight(){return this.older ? this.$el.querySelector('.chat-window-action')?.offsetHeight || 32 : 0;},
             rows(){return Array.from(this.$el.querySelectorAll('[data-chat-row]'));},
             visibleID(){
@@ -79,6 +161,7 @@
                 return id;
             },
             remember(){
+                if(this.inbox && this.$el.scrollTop<=1){this._anchor=null;return;}
                 const box=this.$el.getBoundingClientRect();
                 const rows=this.rows();
                 const row=rows.find(row=>{const rect=row.getBoundingClientRect();return rect.top>=box.top && rect.top<box.bottom;}) || rows.find(row=>{const rect=row.getBoundingClientRect();return rect.bottom>box.top && rect.top<box.bottom;});
@@ -99,19 +182,19 @@
             },
             onResize(){this.schedule();},
             onScroll(){
-                if(this._dead || this._restoring){return;}
-                this._bottom=this.$el.scrollHeight-this.$el.clientHeight-this.$el.scrollTop<32 && !this.newer;
+                // A drag in the inbox can outrun the previous layout's animation frame.
+                if(this._dead || (this._restoring && !this.inbox)){return;}
+                this._bottom=!this.inbox && this.$el.scrollHeight-this.$el.clientHeight-this.$el.scrollTop<32 && !this.newer;
                 this.remember(); this.updateRange(); this.publish();
                 const bottom=this.$el.scrollHeight-this.$el.clientHeight-this.$el.scrollTop<60;
+                if(!bottom){this._edge='';return;}
+                // Build the signature only at an edge that can actually load a page.
+                if(!this.newer || this.loading || !this.items.length) return;
                 const edge=this.items.map(this.key).join(',');
-                if(!bottom){this._edge='';}
-                // Older history is loaded explicitly; layout changes also emit scroll events.
-                if(bottom && this.newer && !this.loading && this.items.length && edge!==this._edge){
-                    this._edge=edge;this.request('newer');
-                }
+                if(edge!==this._edge){this._edge=edge;this.request('newer');}
             },
-            updateRange(){
-                const next=visibleRange(this.heights(),Math.max(0,this.$el.scrollTop-this.olderHeight()),this.$el.clientHeight||600);
+            updateRange(heights=this.heights()){
+                const next=visibleRange(heights,Math.max(0,this.$el.scrollTop-this.olderHeight()),this.$el.clientHeight||600);
                 if(Object.keys(next).some(key=>next[key]!==this.range[key])){this.range=next;return true;}
                 return false;
             },
@@ -141,12 +224,12 @@
                 target=Math.max(0,Math.min(target,this.$el.scrollHeight-this.$el.clientHeight));
                 // Reassigning the same offset can cancel WebView momentum scrolling.
                 if(Math.abs(this.$el.scrollTop-target)>1){this.$el.scrollTop=target;}
-                if(this.updateRange()){return;}
+                if(this.updateRange(heights)){return;}
                 this._settle=requestAnimationFrame(()=>{
                     this._restoring=false;this.remember();this.publish();
                 });
             },
-            publish(){this.$emit('position',{bottom:this._bottom,lastVisibleId:this.visibleID()});},
+            publish(){if(!this.inbox) this.$emit('position',{bottom:this._bottom,lastVisibleId:this.visibleID()});},
             toBottom(){this._bottom=true;this._anchor=null;this._restoring=true;this.schedule();},
         },
         render(h){
@@ -159,10 +242,10 @@
             }
             nodes.push(h('div',{style:{height:this.range.bottom+'px'},attrs:{'aria-hidden':'true'}}));
             if(this.newer){nodes.push(button('加载较新消息','newer'),button('有新消息，回到底部','latest'));}
-            return h('div',{class:'chat-window',attrs:{tabindex:0,'aria-label':'聊天记录','data-message-count':this.items.length}},nodes);
+            return h('div',{class:'chat-window',attrs:{tabindex:0,'aria-label':this.inbox?'在线访客':'聊天记录','data-message-count':this.inbox?undefined:this.items.length}},nodes);
         },
     };
-    const api={retain,visibleRange,component};
+    const api={retain,visibleRange,component,historyMethods};
     if(typeof module!=='undefined' && module.exports){module.exports=api;}
     root.ChatWindow=api;
     if(root.Vue){root.Vue.component('chat-window',component);}

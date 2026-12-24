@@ -6,7 +6,6 @@ import (
 	"goflylivechat/models"
 	"goflylivechat/tools"
 	"net/http"
-	"time"
 )
 
 func appAuthFailure(c *gin.Context, code int) {
@@ -110,22 +109,6 @@ func agentIdentity(c *gin.Context) bool {
 			token = cookie.Value
 		}
 	}
-	claims := tools.ParseToken(token)
-	if claims == nil {
-		return false
-	}
-	created, valid := claims["create_time"].(float64)
-	if !valid || created > float64(time.Now().Unix()+60) || float64(time.Now().Unix())-created >= 86400 {
-		return false
-	}
-	name, ok := claims["kefu_name"].(string)
-	if !ok || name == "" {
-		return false
-	}
-	if models.DB == nil || models.FindUser(name).ID == 0 {
-		return false
-	}
-	c.Set("kefu_name", name)
-	c.Set("kefu_id", claims["kefu_id"])
-	return true
+	code, _ := setAgent(c, tools.ParseToken(token))
+	return code == 200
 }

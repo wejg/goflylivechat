@@ -14,7 +14,7 @@ func CrossSite(c *gin.Context) {
 			return
 		}
 		c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
-		c.Writer.Header().Set("Vary", "Origin")
+		c.Writer.Header().Add("Vary", "Origin")
 		c.Header("Access-Control-Allow-Credentials", "true")
 	}
 	//服务器支持的所有跨域请求的方法

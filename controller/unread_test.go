@@ -19,6 +19,7 @@ import (
 type unreadResponse struct {
 	Code   int `json:"code"`
 	Result struct {
+		Changed       bool            `json:"changed"`
 		Unread        uint            `json:"unread"`
 		Total         uint            `json:"total"`
 		Counts        map[string]uint `json:"counts"`
@@ -46,7 +47,7 @@ func TestMarkAllReadIsScopedAndPreservesNewMessages(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := "read"
-		if index == 2 || index == 3 || index == 5 {
+		if index == 2 || index == 5 {
 			want = "unread"
 		}
 		if stored.Status != want {
@@ -59,7 +60,7 @@ func TestMarkAllReadIsScopedAndPreservesNewMessages(t *testing.T) {
 	}
 }
 
-func TestMarkAllReadUsesCurrentVisitorOwnership(t *testing.T) {
+func TestMarkAllReadIncludesTransferredVisitors(t *testing.T) {
 	engine, messages := unreadFixture(t)
 	if err := models.DB.Model(&models.Visitor{}).Where("visitor_id=?", "unread-a").Update("to_id", "other-agent").Error; err != nil {
 		t.Fatal(err)
@@ -70,8 +71,8 @@ func TestMarkAllReadUsesCurrentVisitorOwnership(t *testing.T) {
 	}
 	var stored models.Message
 	models.DB.First(&stored, messages[0].ID)
-	if stored.Status != "unread" {
-		t.Fatal("transferred visitor was marked read")
+	if stored.Status != "read" {
+		t.Fatal("transferred visitor was skipped")
 	}
 }
 
@@ -88,7 +89,7 @@ func TestMarkAllReadRejectsInvalidBoundaryAndVisitorTokens(t *testing.T) {
 		t.Fatalf("visitor token accepted: %+v", response)
 	}
 	summary := unreadRequest(t, engine, "GET", "/message_unread", nil, false)
-	if summary.Result.Total != 3 {
+	if summary.Result.Total != 4 {
 		t.Fatalf("invalid request changed unread state: %+v", summary)
 	}
 }
@@ -138,7 +139,7 @@ func unreadFixture(t *testing.T) (*gin.Engine, []models.Message) {
 
 func unreadRequest(t *testing.T, engine *gin.Engine, method, endpoint string, values url.Values, visitor bool) unreadResponse {
 	t.Helper()
-	claims := map[string]interface{}{"kefu_name": "unread-agent", "kefu_id": 1, "create_time": time.Now().Unix()}
+	claims := map[string]interface{}{"kefu_name": "agent", "kefu_id": 1, "create_time": time.Now().Unix()}
 	if visitor {
 		claims = map[string]interface{}{"visitor_id": "unread-a"}
 	}
@@ -161,18 +162,18 @@ func unreadRequest(t *testing.T, engine *gin.Engine, method, endpoint string, va
 	return response
 }
 
-func TestUnreadSummaryIsScopedAndIncludesOfflineVisitors(t *testing.T) {
+func TestUnreadSummaryIsSharedAndIncludesOfflineVisitors(t *testing.T) {
 	engine, _ := unreadFixture(t)
 	result := unreadRequest(t, engine, "GET", "/message_unread", nil, false)
-	if result.Code != 200 || result.Result.Total != 3 || result.Result.Counts["unread-a"] != 2 || result.Result.Counts["unread-offline"] != 1 || result.Result.Counts["unread-b"] != 0 {
+	if result.Code != 200 || result.Result.Total != 4 || result.Result.Counts["unread-a"] != 2 || result.Result.Counts["unread-offline"] != 1 || result.Result.Counts["unread-b"] != 1 {
 		t.Fatalf("unexpected summary: %+v", result)
 	}
 	if err := models.DB.Model(&models.Visitor{}).Where("visitor_id=?", "unread-a").Update("to_id", "other-agent").Error; err != nil {
 		t.Fatal(err)
 	}
 	result = unreadRequest(t, engine, "GET", "/message_unread", nil, false)
-	if result.Result.Total != 1 || result.Result.Counts["unread-a"] != 0 {
-		t.Fatalf("transferred visitor leaked: %+v", result)
+	if result.Result.Total != 4 || result.Result.Counts["unread-a"] != 2 {
+		t.Fatalf("transferred visitor missing: %+v", result)
 	}
 }
 
@@ -188,8 +189,12 @@ func TestUnreadStatusSeparatesMessageDirections(t *testing.T) {
 func TestMarkReadOnlyAcknowledgesDisplayedIncomingMessages(t *testing.T) {
 	engine, messages := unreadFixture(t)
 	response := unreadRequest(t, engine, "POST", "/message_status", url.Values{"visitor_id": {"unread-a"}, "last_message_id": {fmt.Sprint(messages[0].ID)}}, false)
-	if response.Code != 200 {
+	if response.Code != 200 || !response.Result.Changed {
 		t.Fatalf("read failed: %+v", response)
+	}
+	repeat := unreadRequest(t, engine, "POST", "/message_status", url.Values{"visitor_id": {"unread-a"}, "last_message_id": {fmt.Sprint(messages[0].ID)}}, false)
+	if repeat.Code != 200 || repeat.Result.Changed {
+		t.Fatalf("repeated acknowledgement changed read state: %+v", repeat)
 	}
 	agent := unreadRequest(t, engine, "GET", "/message_status?visitor_id=unread-a", nil, false)
 	guest := unreadRequest(t, engine, "GET", "/message_status?visitor_id=unread-a", nil, true)
@@ -206,7 +211,7 @@ func TestMarkReadOnlyAcknowledgesDisplayedIncomingMessages(t *testing.T) {
 	}
 }
 
-func TestMarkReadRejectsInvalidBoundaryAndOtherAgentsVisitor(t *testing.T) {
+func TestMarkReadRejectsInvalidBoundaryAndAllowsTeam(t *testing.T) {
 	engine, _ := unreadFixture(t)
 	for _, boundary := range []string{"", "0", "-1", "oops"} {
 		result := unreadRequest(t, engine, "POST", "/message_status", url.Values{"visitor_id": {"unread-a"}, "last_message_id": {boundary}}, false)
@@ -214,12 +219,29 @@ func TestMarkReadRejectsInvalidBoundaryAndOtherAgentsVisitor(t *testing.T) {
 			t.Fatalf("boundary %q accepted: %+v", boundary, result)
 		}
 	}
-	denied := unreadRequest(t, engine, "POST", "/message_status", url.Values{"visitor_id": {"unread-b"}, "last_message_id": {"999999"}}, false)
-	if denied.Code != 403 {
-		t.Fatalf("another agent's visitor was writable: %+v", denied)
+	shared := unreadRequest(t, engine, "POST", "/message_status", url.Values{"visitor_id": {"unread-b"}, "last_message_id": {"999999"}}, false)
+	if shared.Code != 200 {
+		t.Fatalf("shared visitor was not writable: %+v", shared)
 	}
 	unchanged := unreadRequest(t, engine, "GET", "/message_status?visitor_id=unread-a", nil, false)
 	if unchanged.Result.Unread != 2 {
 		t.Fatalf("invalid request changed unread state: %+v", unchanged)
+	}
+}
+
+func TestTeamUnreadSkipsDeletedRowsAndOrphans(t *testing.T) {
+	engine, messages := unreadFixture(t)
+	if err := models.DB.Delete(&messages[1]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := models.DB.Where("visitor_id=?", "unread-b").Delete(&models.Visitor{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := models.DB.Create(&models.Message{VisitorId: "orphan", MesType: "visitor", Status: "unread", Content: "orphan"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := unreadRequest(t, engine, "GET", "/message_unread", nil, false)
+	if got.Code != 200 || got.Result.Total != 2 || got.Result.Counts["unread-a"] != 1 || got.Result.Counts["unread-offline"] != 1 || got.Result.LastMessageID != messages[4].ID {
+		t.Fatalf("invalid unread summary: %+v", got)
 	}
 }

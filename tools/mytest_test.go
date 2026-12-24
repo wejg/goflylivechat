@@ -30,20 +30,25 @@ func (l *SMap) writeMap(key int, value int) {
 	l.Unlock()
 }
 
-var mMap *SMap
-
 func TestMyMap(t *testing.T) {
-	mMap = &SMap{
-		Map: make(map[int]int),
+	const count = 10000
+	m := &SMap{Map: make(map[int]int)}
+	var wg sync.WaitGroup
+	wg.Add(2 * count)
+	for i := 0; i < count; i++ {
+		go func(key int) {
+			defer wg.Done()
+			m.writeMap(key, key)
+		}(i)
+		go func(key int) {
+			defer wg.Done()
+			m.readMap(key)
+		}(i)
 	}
-
-	for i := 0; i < 10000; i++ {
-		go func() {
-			mMap.writeMap(i, i)
-		}()
-		go readMap(i)
+	wg.Wait()
+	for i := 0; i < count; i++ {
+		if value, ok := m.readMap(i); !ok || value != i {
+			t.Fatalf("key %d: got %d, found=%t", i, value, ok)
+		}
 	}
-}
-func readMap(i int) (int, bool) {
-	return mMap.readMap(i)
 }

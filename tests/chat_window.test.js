@@ -151,3 +151,44 @@ test('measuring unchanged rows does not write scrollTop and interrupt native mom
     try {component.methods.measure.call(state);assert.equal(writes,0);}
     finally {global.requestAnimationFrame=raf;global.cancelAnimationFrame=caf;}
 });
+
+test('both chat pages load the shared history methods with the same cache version', () => {
+    const fs = require('node:fs');
+    const { historyMethods } = require('../static/js/chat-window.js');
+    const versions = ['chat_main', 'chat_page'].map(name => {
+        const page = fs.readFileSync(`${__dirname}/../static/templates/${name}.html`, 'utf8');
+        const code = name === 'chat_page' ? fs.readFileSync(`${__dirname}/../static/js/visitor-chat.js`, 'utf8') : page;
+        assert.match(code, /\.\.\.ChatWindow\.historyMethods/);
+        return Number(page.match(/chat-window\.js\?v=(\d+)/)[1]);
+    });
+    assert.equal(versions[0], versions[1]);
+    assert.ok(versions[0] >= 7);
+    const calls = [];
+    const state = {listAtBottom:false, $nextTick: fn=>fn(), $refs:{messageList:{toBottom:()=>calls.push(1)}}};
+    historyMethods.scrollBottom.call(state);
+    assert.equal(calls.length, 0);
+    historyMethods.scrollBottom.call(state, true);
+    assert.equal(calls.length, 1);
+});
+
+test('inbox starts at the top, retains visitor keys and avoids message read events',()=>{
+    const {component}=require('../static/js/chat-window.js');
+    const state=Object.assign({inbox:true,items:Array.from({length:1000},(_,i)=>({uid:'guest-'+i}))},component.methods);
+    component.created.call(state);
+    assert.equal(state._bottom,false);
+    assert.equal(state.key(state.items[0]),state.key({uid:'guest-0'}));
+    assert.notEqual(state.key(state.items[0]),state.key(state.items[1]));
+    state.$el={scrollTop:0,clientHeight:600,scrollHeight:68000};
+    state.range={};state._anchor={key:'previous'};
+    state.onScroll();
+    assert.equal(state._anchor,null);
+    assert.equal(state.range.start,0);
+    assert.ok(state.range.end<25);
+    state._restoring=true;
+    state.remember=()=>{};
+    state.$el.scrollTop=67400;state.onScroll();
+    assert.equal(state.range.end,1000);
+    assert.ok(state.range.start>975);
+    state.$el.scrollTop=0;state.onScroll();
+    assert.equal(state.range.start,0);
+});

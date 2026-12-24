@@ -6,12 +6,19 @@ import (
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
 	"goflylivechat/models"
+	"hash/maphash"
 	"log"
 	"sync"
 	"time"
 )
 
-var visitorConnectionMu sync.Mutex
+// Serialize presence transitions for the same visitor without a global I/O lock.
+var presenceLocks [256]sync.Mutex
+var presenceSeed = maphash.MakeSeed()
+
+func presenceLock(id string) *sync.Mutex {
+	return &presenceLocks[byte(maphash.String(presenceSeed, id))]
+}
 
 func CloseAppSession(hash string) {
 	for _, user := range ClientList.Snapshot() {
@@ -51,11 +58,11 @@ func watchAppSession(ctx context.Context, user *User, initial *models.AppVisitor
 }
 
 func removeVisitorConnection(user *User) {
-	visitorConnectionMu.Lock()
-	defer visitorConnectionMu.Unlock()
-	if current, ok := ClientList.Get(user.Id); ok && current == user {
-		ClientList.Delete(user.Id)
-		VisitorOffline(user.RouteTo(), user.Id, user.Name)
+	mu := presenceLock(user.Id)
+	mu.Lock()
+	defer mu.Unlock()
+	if ClientList.DeleteIf(user.Id, user) {
+		VisitorOffline("", user.Id, user.Name)
 	}
 }
 
@@ -89,7 +96,6 @@ func NewVisitorServer(c *gin.Context) {
 		log.Print("upgrade:", err)
 		return
 	}
-	defer conn.Close()
 	conn.SetReadLimit(wsReadLimit)
 	_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
 	user := &User{
@@ -103,104 +109,74 @@ func NewVisitorServer(c *gin.Context) {
 	if appSession != nil {
 		user.AppSessionHash = appSession.Hash
 	}
+	stopWriter := user.StartWriter(true)
+	defer stopWriter()
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
 	if appSession != nil {
 		go watchAppSession(ctx, user, appSession)
 	}
-	//go SendServerJiang(visitorInfo.Name, "来了", c.Request.Host)
-
-	AddVisitorToList(user)
-
+	lastID := AddVisitorToList(user)
+	defer removeVisitorConnection(user)
+	// The initial history request may have finished before this socket was registered.
+	if c.Query("sync") == "1" {
+		_ = WriteJSON(user, TypeMessage{Type: "historySync", Data: lastID})
+	}
 	for {
-		//接受消息
-		var receive []byte
 		_, receive, err := conn.ReadMessage()
 		if err != nil {
-			removeVisitorConnection(user)
 			log.Println(err)
 			return
 		}
-
-		if appSession != nil {
-			if _, err := models.ValidateAppSessionHash(ctx, user.AppSessionHash); err != nil {
-				removeVisitorConnection(user)
-				return
-			}
-		}
 		_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
-		if !enqueueMessage(&Message{user: user, content: receive}) {
-			_ = conn.Close()
-			removeVisitorConnection(user)
-			return
-		}
+		user.handleFrame(receive, true)
 	}
 }
-func AddVisitorToList(user *User) {
-	visitorConnectionMu.Lock()
-	oldUser, ok := ClientList.Get(user.Id)
-	ClientList.Set(user.Id, user)
+
+func AddVisitorToList(user *User) uint {
+	mu := presenceLock(user.Id)
+	mu.Lock()
+	defer mu.Unlock()
+	old := ClientList.Set(user.Id, user)
 	models.UpdateVisitorStatus(user.Id, 1)
-	if ok && oldUser != nil && oldUser != user {
-		_ = WriteJSON(oldUser, TypeMessage{Type: "close", Data: user.Id})
-		if oldUser.Conn != nil {
-			_ = oldUser.Conn.Close()
-		}
+	if old != nil && old != user && old.Conn != nil {
+		_ = old.CloseWith("close")
 	}
-	visitorConnectionMu.Unlock()
-	lastMessage := models.FindLastMessageByVisitorId(user.Id)
-	userInfo := make(map[string]string)
-	userInfo["uid"] = user.Id
-	userInfo["username"] = user.Name
-	userInfo["avator"] = user.Avator
-	userInfo["last_message"] = lastMessage.Content
-	if userInfo["last_message"] == "" {
-		userInfo["last_message"] = "new visitor"
-	}
-	msg := TypeMessage{
-		Type: "userOnline",
-		Data: userInfo,
-	}
-	str, _ := json.Marshal(msg)
-
-	//新版
-	OneKefuMessage(user.RouteTo(), str)
-}
-func VisitorOnline(kefuId string, visitor models.Visitor) {
-	lastMessage := models.FindLastMessageByVisitorId(visitor.VisitorId)
-	userInfo := make(map[string]string)
-	userInfo["uid"] = visitor.VisitorId
-	userInfo["username"] = visitor.DisplayName()
-	userInfo["avator"] = visitor.Avator
-	userInfo["last_message"] = lastMessage.Content
-	if userInfo["last_message"] == "" {
-		userInfo["last_message"] = "new visitor"
-	}
-	msg := TypeMessage{
-		Type: "userOnline",
-		Data: userInfo,
-	}
-	str, _ := json.Marshal(msg)
-	OneKefuMessage(kefuId, str)
-}
-func VisitorOffline(kefuId string, visitorId string, visitorName string) {
-
-	models.UpdateVisitorStatus(visitorId, 0)
-	VisitorRemoved(kefuId, visitorId, visitorName)
+	return notifyOnline("", user.Id, user.Name, user.Avator)
 }
 
-func VisitorRemoved(kefuId, visitorId, visitorName string) {
-	userInfo := make(map[string]string)
-	userInfo["uid"] = visitorId
-	userInfo["name"] = visitorName
-	msg := TypeMessage{
-		Type: "userOffline",
-		Data: userInfo,
+func notifyAgents(target, kind string, data map[string]string) {
+	payload, _ := json.Marshal(TypeMessage{Type: kind, Data: data})
+	if target == "" {
+		BroadcastKefu(payload, "")
+	} else {
+		OneKefuMessage(target, payload)
 	}
-	str, _ := json.Marshal(msg)
-	//新版
-	OneKefuMessage(kefuId, str)
 }
+
+func VisitorOnline(target string, visitor models.Visitor) {
+	notifyOnline(target, visitor.VisitorId, visitor.DisplayName(), visitor.Avator)
+}
+
+func notifyOnline(target, id, name, avatar string) uint {
+	msg := models.FindLastMessageByVisitorId(id)
+	last := msg.Content
+	if last == "" {
+		last = "new visitor"
+	}
+	notifyAgents(target, "userOnline", map[string]string{"uid": id, "username": name, "avator": avatar, "last_message": last})
+	return msg.ID
+}
+
+func VisitorOffline(target, id, name string) {
+	models.UpdateVisitorStatus(id, 0)
+	VisitorRemoved(target, id, name)
+}
+
+func VisitorRemoved(target, id, name string) {
+	notifyAgents(target, "userOffline", map[string]string{"uid": id, "name": name})
+}
+
 func VisitorNotice(visitorId string, notice string) {
 	visitor, ok := ClientList.Get(visitorId)
 	if !ok || visitor == nil {
@@ -224,7 +200,7 @@ func VisitorMessage(visitorId, content string, kefuInfo models.User, messageID u
 			AutoReplyType: autoReplyType,
 			Name:          kefuInfo.Nickname,
 			Avator:        kefuInfo.Avator,
-			Id:            kefuInfo.Name,
+			Id:            visitor.RouteTo(), // 兼容按此字段设置下一条消息收件人的访客端。
 			Time:          time.Now().UTC().Format(time.RFC3339),
 			ToId:          visitorId,
 			Content:       content,
@@ -241,11 +217,11 @@ func VisitorAutoReply(vistorInfo models.Visitor, kefuInfo models.User, content s
 			return
 		}
 		VisitorMessage(vistorInfo.VisitorId, reply.Content, kefuInfo, messageID, "keyword")
-		KefuMessage(vistorInfo.VisitorId, reply.Content, kefuInfo, messageID)
+		KefuMessage(vistorInfo.VisitorId, reply.Content, kefuInfo, messageID, "")
 		return
 	}
 	serviceOpen := common.IsServiceTime(time.Now())
-	if IsKefuOnline(kefuInfo.Name) {
+	if TeamOnline() {
 		return
 	}
 	replyContent := common.ServiceHoursMessage
@@ -256,7 +232,7 @@ func VisitorAutoReply(vistorInfo models.Visitor, kefuInfo models.User, content s
 		return
 	}
 	time.Sleep(1 * time.Second)
-	if common.IsServiceTime(time.Now()) != serviceOpen || IsKefuOnline(kefuInfo.Name) {
+	if common.IsServiceTime(time.Now()) != serviceOpen || TeamOnline() {
 		return
 	}
 	messageID, err := models.CreateAutoReply(kefuInfo.Name, vistorInfo.VisitorId, replyContent, "offline", visitorMessageID)
@@ -264,23 +240,5 @@ func VisitorAutoReply(vistorInfo models.Visitor, kefuInfo models.User, content s
 		return
 	}
 	VisitorMessage(vistorInfo.VisitorId, replyContent, kefuInfo, messageID, "offline")
-}
-func CleanVisitorExpire() {
-	go func() {
-		log.Println("cleanVisitorExpire start...")
-		// 超时阈值是 VisitorExpire（默认 600 秒），30 秒一次足够，
-		// 不必每 5 秒就 Snapshot 一次全量连接。
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			for _, user := range ClientList.Snapshot() {
-				if time.Since(user.LastUpdate()).Seconds() < common.VisitorExpire {
-					continue
-				}
-				_ = WriteJSON(user, TypeMessage{Type: "auto_close", Data: user.Id})
-				_ = user.Conn.Close()
-				removeVisitorConnection(user)
-			}
-		}
-	}()
+	KefuMessage(vistorInfo.VisitorId, replyContent, kefuInfo, messageID, "")
 }

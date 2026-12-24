@@ -3,11 +3,12 @@ package tools
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestLimitFreqSingleConcurrentWindow(t *testing.T) {
 	LimitQueue.Lock()
-	LimitQueue.LimitQueue = make(map[string][]int64)
+	clear(LimitQueue.LimitQueue)
 	LimitQueue.Unlock()
 
 	var wg sync.WaitGroup
@@ -24,5 +25,18 @@ func TestLimitFreqSingleConcurrentWindow(t *testing.T) {
 	wg.Wait()
 	if got := len(allowed); got != 1 {
 		t.Fatalf("expected one request in the window, got %d", got)
+	}
+}
+
+func TestPruneLimitsPreservesActiveWindow(t *testing.T) {
+	now := time.Now()
+	LimitFreqSingle("expired", 1, 2)
+	LimitFreqSingle("active", 1, 120)
+	PruneLimits(now.Add(time.Minute))
+	if _, ok := LimitQueue.LimitQueue["expired"]; ok {
+		t.Fatal("expired limit retained")
+	}
+	if LimitFreqSingle("active", 1, 120) {
+		t.Fatal("active limiter was reset")
 	}
 }

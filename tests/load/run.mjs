@@ -95,10 +95,10 @@ async function api(endpoint, { agent, ip, data, token, expectedCode = 200, metri
     }
     finally { group.ms.push(performance.now() - started); }
 }
-function expectedCounts(agent) {
+function expectedCounts() {
     const counts = {};
     for (const record of records) {
-        if (record.accepted && record.kind === 'visitor' && record.visitor.agent === agent && record.id > (horizons.get(record.visitor.id) || 0)) {
+        if (record.accepted && record.kind === 'visitor' && record.id > (horizons.get(record.visitor.id) || 0)) {
             counts[record.visitor.id] = (counts[record.visitor.id] || 0) + 1;
         }
     }
@@ -107,8 +107,8 @@ function expectedCounts(agent) {
 async function summary(agent, exact = false) {
     const result = await api('/message_unread', { agent });
     assert.equal(result.total, Object.values(result.counts).reduce((a, b) => a + b, 0), 'summary total');
-    for (const id of Object.keys(result.counts)) assert(visitors.some(v => v.id === id && v.agent === agent), `cross-agent unread leak: ${id}`);
-    if (exact) assert.deepEqual(result.counts, expectedCounts(agent), `agent ${agent.name}: unread count mismatch`);
+    for (const id of Object.keys(result.counts)) assert(visitors.some(v => v.id === id), `unknown unread visitor: ${id}`);
+    if (exact) assert.deepEqual(result.counts, expectedCounts(), `agent ${agent.name}: unread count mismatch`);
     return result;
 }
 function receive(label, text) {
@@ -122,13 +122,27 @@ function receive(label, text) {
         if (!record.expected.includes(label)) issue(`Wrong recipient: ${label} for ${record.content}`);
         if (record.deliveries[label] > 1) issue(`Duplicate delivery: ${label} for ${record.content}`);
         const agentChannel = label.startsWith('agent:');
+        const sender = record.kind === 'kefu' && label === 'agent:' + record.visitor.agent.id;
+        assert.equal(msg.data.client_message_id, sender ? record.clientMessageID : undefined, 'private sender receipt');
         assert.equal(msg.data.id, record.kind === 'visitor' || agentChannel ? record.visitor.id : record.visitor.agent.name, 'WebSocket conversation/sender ID');
         assert.equal(msg.data.to_id, record.kind === 'visitor' ? record.visitor.agent.name : record.visitor.id, 'WebSocket recipient ID');
         assert.equal(msg.data.name, record.kind === 'visitor' ? record.visitor.id : record.visitor.agent.name, 'WebSocket sender name');
         assert.equal(msg.data.is_kefu, record.kind === 'kefu' && agentChannel ? 'yes' : 'no', 'WebSocket direction');
         if (record.phase === 'steady') latencies.push(performance.now() - record.started);
         if (label.startsWith('agent:') && record.kind === 'visitor') {
-            const job = summary(record.visitor.agent).catch(error => issue(error.message)).finally(() => background.delete(job));
+            // Mirror the console: coalesce updates while a summary request is in flight.
+            const agent = agents.find(a => label === 'agent:' + a.id);
+            if (agent.refreshing) { agent.queued = true; return; }
+            agent.refreshing = true;
+            const job = (async () => {
+                do {
+                    agent.queued = false;
+                    await summary(agent);
+                } while (agent.queued);
+            })().catch(error => issue(error.message)).finally(() => {
+                agent.refreshing = false;
+                background.delete(job);
+            });
             background.add(job);
         }
     } catch (error) { issue(`WebSocket ${label}: ${error.message}`); }
@@ -239,7 +253,8 @@ async function login(agent) {
 async function send(visitor, kind, sequence) {
     const content = `LT:${runId}:${visitor.id}:${kind}:${sequence}:` + 'x'.repeat(128);
     const record = { content, visitor, kind, phase, started: performance.now(), clientMessageID: `${runId}:${visitor.id}:${kind}:${sequence}`, accepted: false, deliveries: {}, receivedIds: [],
-        expected: kind === 'visitor' ? [`agent:${visitor.agent.id}`] : [`agent:${visitor.agent.id}`, `visitor:${visitor.id}`] };
+        expected: agents.map(a => `agent:${a.id}`) };
+    if (kind === 'kefu') record.expected.push(`visitor:${visitor.id}`);
     records.push(record); recordsByContent.set(content, record);
     const result = kind === 'visitor'
         ? await api('/2/message', { ip: visitor.ip, data: { type: 'visitor', from_id: visitor.id, to_id: visitor.agent.name, content, client_message_id: record.clientMessageID } })
@@ -327,6 +342,7 @@ try {
         '-e', 'MARIADB_ROOT_PASSWORD', '-e', 'MARIADB_DATABASE=gofly_loadtest', 'm.daocloud.io/docker.io/library/mariadb:10.11']);
     created.add('db');
     await waitFor(async () => { try { await sql('SELECT 1;'); return true; } catch { return false; } }, 'isolated MariaDB ready', 60000);
+    assert.equal(await sql('SHOW TABLES;'), '', 'load database must be empty');
     await sql(await readFile('import.sql', 'utf8'));
     agents = Array.from({ length: agentCount }, (_, i) => ({ id: `a${i}`, name: `load_agent_${i}`, ip: `10.88.1.${i + 1}` }));
     visitors = Array.from({ length: visitorCount }, (_, i) => ({ id: `load_visitor_${i}`, ip: `10.88.${2 + Math.floor(i / 250)}.${(i % 250) + 1}`, agent: agents[i % agentCount] }));
@@ -471,7 +487,7 @@ try {
         const expectedStatus = row.kind === 'visitor' && row.id <= (horizons.get(row.visitorId) || 0) ? 'read' : 'unread';
         assert.equal(row.status, expectedStatus, `database read state: ${row.id}`);
     }
-    report.databaseStatus = await sql("SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Max_used_connections','Slow_queries');");
+    report.databaseStatus = await sql("SHOW GLOBAL STATUS WHERE Variable_name IN ('Connections','Threads_connected','Threads_running','Max_used_connections','Slow_queries');");
     assert.equal(report.messageAudit.lost, 0, 'saved messages missing delivery');
     assert.equal(report.messageAudit.duplicates, 0, 'duplicate delivery');
     report.messageAudit.status = 'passed';
@@ -487,7 +503,7 @@ try {
     report.finishedAt = new Date().toISOString();
     report.failures = failures;
     report.closes = closes;
-    report.messageLatencyMs = { samples: latencies.length, p50: percentile(latencies, .5), p95: percentile(latencies, .95), p99: percentile(latencies, .99), max: latencies.length ? Math.max(...latencies) : null };
+    report.messageLatencyMs = { samples: latencies.length, p50: percentile(latencies, .5), p95: percentile(latencies, .95), p99: percentile(latencies, .99), max: latencies.length ? latencies.reduce((a, b) => Math.max(a, b)) : null };
     for (const group of Object.values(report.requests)) {
         group.p50 = percentile(group.ms, .5); group.p95 = percentile(group.ms, .95); group.p99 = percentile(group.ms, .99); delete group.ms;
     }

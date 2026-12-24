@@ -54,6 +54,7 @@ CREATE TABLE `message` (
  KEY `kefu_id` (`kefu_id`),
  KEY `visitor_id` (`visitor_id`),
  KEY `idx_visitor_id_id` (`visitor_id`,`id`),
+ KEY `idx_team_unread` (`mes_type`,`status`,`deleted_at`,`visitor_id`,`id`),
  KEY `idx_visitor_unread` (`visitor_id`,`mes_type`,`status`,`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

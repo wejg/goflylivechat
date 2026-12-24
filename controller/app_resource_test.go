@@ -15,13 +15,13 @@ import (
 	"goflylivechat/models"
 )
 
-func TestAppVisitorMetadataRequiresAssignedAgent(t *testing.T) {
+func TestAppVisitorMetadataRequiresAuthenticatedAgent(t *testing.T) {
 	f := newTransferFixture(t)
 	t.Setenv("GOFLY_APP_CHAT_ENABLED", "true")
 	for _, tc := range []struct {
 		agent string
 		want  int
-	}{{f.from.Name, 200}, {f.to.Name, 403}, {"", 403}} {
+	}{{f.from.Name, 200}, {f.to.Name, 200}, {"", 403}} {
 		r := gin.New()
 		r.GET("/visitor", func(c *gin.Context) {
 			if tc.agent != "" {
@@ -123,7 +123,7 @@ func TestAppEncodedAttachmentReferencesStayInConversation(t *testing.T) {
 		`attachment[{"path":"/\u0061ttachments/` + foreign.ID + `","name":"test"}]`,
 	}
 	r := gin.New()
-	r.POST("/message", func(c *gin.Context) { c.Set("kefu_name", f.from.Name) }, controller.SendKefuMessage)
+	r.POST("/message", func(c *gin.Context) { c.Set("agent", f.from) }, controller.SendKefuMessage)
 	for _, content := range contents {
 		req := httptest.NewRequest("POST", "/message", strings.NewReader(url.Values{"to_id": {f.visitor.VisitorId}, "content": {content}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

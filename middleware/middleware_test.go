@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -157,5 +160,80 @@ func TestRbacAuthAllowsAdmin(t *testing.T) {
 
 	if w.Body.String() != "admin-only" {
 		t.Fatalf("管理员应当放行，得到 %q", w.Body.String())
+	}
+}
+
+func TestGzipLazyAndBounded(t *testing.T) {
+	engine := gin.New()
+	engine.Use(Gzip())
+	engine.GET("/ack", func(c *gin.Context) {
+		if len(gzipPool) != cap(gzipPool) {
+			t.Error("compressor reserved while handler still working")
+		}
+		c.JSON(200, gin.H{"code": 200})
+	})
+	engine.GET("/page", func(c *gin.Context) {
+		c.Header("Content-Type", "text/html; charset=utf-8")
+		c.Header("Content-Length", "2050")
+		c.Writer.WriteString("ok")
+		c.Writer.WriteString(strings.Repeat("x", 2048))
+	})
+	request := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		engine.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("/ack"); w.Header().Get("Content-Encoding") != "" || w.Body.String() != `{"code":200}` {
+		t.Fatal("small JSON compressed or modified")
+	}
+	w := request("/page")
+	if w.Header().Get("Content-Length") != "" {
+		t.Fatal("stale content length")
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil || string(body) != "ok"+strings.Repeat("x", 2048) {
+		t.Fatalf("multi-write HTML: %v", err)
+	}
+	held := make([]*gzip.Writer, cap(gzipPool))
+	for i := range held {
+		held[i] = <-gzipPool
+	}
+	defer func() {
+		for _, item := range held {
+			gzipPool <- item
+		}
+	}()
+	if w := request("/page"); w.Header().Get("Content-Encoding") != "" || w.Body.String() != string(body) {
+		t.Fatal("busy pool did not fall back to plain response")
+	}
+}
+
+func TestGzipVarySurvivesOriginAndPartialResponsesStayPlain(t *testing.T) {
+	t.Setenv("GOFLY_ALLOWED_ORIGINS", "https://chat.example")
+	engine := gin.New()
+	engine.Use(Gzip(), CrossSite)
+	body := strings.Repeat("x", 2048)
+	engine.GET("/resource", func(c *gin.Context) {
+		c.Header("Content-Range", "bytes 0-2047/4096")
+		c.String(http.StatusPartialContent, body)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/resource", nil)
+	req.Header.Set("Origin", "https://chat.example")
+	req.Header.Set("Accept-Encoding", "gzip")
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, req)
+	vary := strings.Join(w.Header().Values("Vary"), ",")
+	if !strings.Contains(vary, "Accept-Encoding") || !strings.Contains(vary, "Origin") {
+		t.Fatalf("vary: %s", vary)
+	}
+	if w.Code != 206 || w.Header().Get("Content-Encoding") != "" || w.Body.String() != body {
+		t.Fatal("partial content was altered")
 	}
 }
