@@ -4,6 +4,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"goflylivechat/models"
 	"goflylivechat/tools"
+	"strconv"
 	"time"
 )
 
@@ -52,6 +53,17 @@ func setAgent(c *gin.Context, claims map[string]interface{}) (int, string) {
 	c.Set("kefu_name", agent.Name)
 	c.Set("agent", agent)
 	c.Set("agent_expires_at", expires)
+	sid, _ := claims["sid"].(string)
+	if sid == "" {
+		// Existing logins predate session IDs. Preserve their identity across renewal.
+		sid = "legacy-" + strconv.FormatInt(int64(created), 10)
+	}
+	loginAt, _ := claims["login_at"].(float64)
+	if loginAt == 0 {
+		loginAt = created * 1e6
+	}
+	c.Set("agent_login_at", int64(loginAt))
+	c.Set("agent_session", sid)
 	return 200, "ok"
 }
 

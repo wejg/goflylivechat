@@ -60,8 +60,6 @@ func newTransferFixture(t *testing.T) transferFixture {
 	}
 	t.Cleanup(func() {
 		ws.ClientList.Delete(f.visitor.VisitorId)
-		ws.KefuList.Delete(f.from.Name)
-		ws.KefuList.Delete(f.to.Name)
 		models.DB.Unscoped().Where("visitor_id=?", f.visitor.VisitorId).Delete(&models.Message{})
 		models.DB.Unscoped().Where("visitor_id=?", f.visitor.VisitorId).Delete(&models.Visitor{})
 		models.DB.Unscoped().Where("name IN (?)", []string{f.from.Name, f.to.Name}).Delete(&models.User{})
@@ -125,13 +123,13 @@ func transferSocket(t *testing.T, id, route string, visitor bool) *websocket.Con
 	if visitor {
 		ws.ClientList.Set(id, user)
 	} else {
-		ws.KefuList.Set(id, user)
+		ws.AddKefuToList(user)
 	}
 	t.Cleanup(func() {
 		if visitor {
 			ws.ClientList.Delete(id)
 		} else {
-			ws.KefuList.Delete(id)
+			ws.RemoveKefuFromList(user)
 		}
 		client.Close()
 		stopWriter()

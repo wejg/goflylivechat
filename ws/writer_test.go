@@ -41,8 +41,8 @@ func TestFullQueueOnlyDisconnectsSlowAgent(t *testing.T) {
 	stop := fast.StartWriter(false)
 	defer stop()
 	for _, agent := range []*User{slow, fast} {
-		KefuList.Set(agent.Id, agent)
-		defer KefuList.Delete(agent.Id)
+		AddKefuToList(agent)
+		defer RemoveKefuFromList(agent)
 	}
 	BroadcastKefu([]byte("second"), "")
 	BroadcastKefu([]byte("third"), "")

@@ -6,6 +6,7 @@ import (
 	"goflylivechat/middleware"
 	"goflylivechat/models"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -30,11 +31,14 @@ func NewKefuServer(c *gin.Context) {
 	defer timer.Stop()
 	conn.SetReadLimit(wsReadLimit)
 	_ = conn.SetReadDeadline(time.Now().Add(wsReadTimeout))
-	kefu := &User{Id: kefuInfo.Name, Name: kefuInfo.Nickname, Avator: kefuInfo.Avator, Conn: conn}
+	kefu := &User{
+		Id: kefuInfo.Name, Name: kefuInfo.Nickname, Avator: kefuInfo.Avator, Conn: conn,
+		agentSession: c.GetString("agent_session"), agentLoginAt: c.GetInt64("agent_login_at"),
+	}
 	stopWriter := kefu.StartWriter(false)
 	defer stopWriter()
 	AddKefuToList(kefu)
-	defer KefuList.DeleteIf(kefu.Id, kefu)
+	defer RemoveKefuFromList(kefu)
 
 	for {
 		_, receive, err := conn.ReadMessage()
@@ -46,22 +50,72 @@ func NewKefuServer(c *gin.Context) {
 		kefu.handleFrame(receive, false)
 	}
 }
+
+// One login per account, with a socket for each open page.
+type agentGroup struct {
+	session string
+	loginAt int64
+	pages   map[*User]struct{}
+}
+
+var agentsMu sync.RWMutex
+var agents = make(map[string]*agentGroup)
+
 func AddKefuToList(kefu *User) {
-	old := KefuList.Set(kefu.Id, kefu)
-	if old != nil && old != kefu && old.Conn != nil {
-		_ = old.CloseWith("close")
+	agentsMu.Lock()
+	old := agents[kefu.Id]
+	if old != nil && kefu.agentSession != "" && old.session == kefu.agentSession {
+		old.pages[kefu] = struct{}{}
+		old.loginAt = max(old.loginAt, kefu.agentLoginAt)
+		agentsMu.Unlock()
+		return
+	}
+	// An offline browser may have missed the close event and retry after a newer login.
+	if old != nil && old.loginAt > kefu.agentLoginAt {
+		agentsMu.Unlock()
+		_ = kefu.CloseWith("close")
+		return
+	}
+	agents[kefu.Id] = &agentGroup{session: kefu.agentSession, loginAt: kefu.agentLoginAt, pages: map[*User]struct{}{kefu: {}}}
+	agentsMu.Unlock()
+	if old != nil {
+		for previous := range old.pages {
+			_ = previous.CloseWith("close")
+		}
+	}
+}
+
+func RemoveKefuFromList(kefu *User) {
+	agentsMu.Lock()
+	defer agentsMu.Unlock()
+	if group := agents[kefu.Id]; group != nil {
+		delete(group.pages, kefu)
+		if len(group.pages) == 0 {
+			delete(agents, kefu.Id)
+		}
+	}
+}
+
+func (group *agentGroup) send(data []byte) {
+	for agent := range group.pages {
+		_ = WriteTo(agent, data)
 	}
 }
 
 func OneKefuMessage(toID string, data []byte) {
-	agent, _ := KefuList.Get(toID)
-	_ = WriteTo(agent, data)
+	agentsMu.RLock()
+	defer agentsMu.RUnlock()
+	if group := agents[toID]; group != nil {
+		group.send(data)
+	}
 }
 
 func BroadcastKefu(data []byte, except string) {
-	for _, agent := range KefuList.Snapshot() {
-		if agent != nil && agent.Id != except {
-			_ = WriteTo(agent, data)
+	agentsMu.RLock()
+	defer agentsMu.RUnlock()
+	for name, group := range agents {
+		if name != except {
+			group.send(data)
 		}
 	}
 }

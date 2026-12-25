@@ -24,6 +24,8 @@ type User struct {
 	Mux            sync.Mutex
 	UpdateTime     time.Time
 	AppSessionHash string
+	agentSession   string
+	agentLoginAt   int64
 	out            chan frame
 	done           chan struct{}
 	stopOnce       sync.Once
@@ -78,7 +80,6 @@ type ClientMessage struct {
 }
 
 var ClientList = registry.New[*User]()
-var KefuList = registry.New[*User]()
 
 const (
 	wsReadLimit    = 16 * 1024
@@ -88,11 +89,18 @@ const (
 
 // IsKefuOnline reports whether the客服 currently has a live WebSocket connection.
 func IsKefuOnline(name string) bool {
-	u, ok := KefuList.Get(name)
-	return ok && u != nil && u.Conn != nil
+	agentsMu.RLock()
+	defer agentsMu.RUnlock()
+	return agents[name] != nil
 }
 
-func TeamOnline() bool { return KefuList.Len() > 0 }
+func onlineAgentCount() int {
+	agentsMu.RLock()
+	defer agentsMu.RUnlock()
+	return len(agents)
+}
+
+func TeamOnline() bool { return onlineAgentCount() > 0 }
 
 var upgrader = websocket.Upgrader{}
 

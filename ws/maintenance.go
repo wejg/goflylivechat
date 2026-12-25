@@ -68,5 +68,5 @@ func logPerformance() {
 	metrics.Read(sample)
 	db := models.DB.DB().Stats()
 	log.Printf("chat_perf heap_bytes=%d goroutines=%d visitors=%d agents=%d db_in_use=%d db_wait_total=%d ws_overflow_total=%d ws_write_errors_total=%d",
-		sample[0].Value.Uint64(), runtime.NumGoroutine(), ClientList.Len(), KefuList.Len(), db.InUse, db.WaitCount, slowDisconnects.Load(), writeFailures.Load())
+		sample[0].Value.Uint64(), runtime.NumGoroutine(), ClientList.Len(), onlineAgentCount(), db.InUse, db.WaitCount, slowDisconnects.Load(), writeFailures.Load())
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 	"goflylivechat/models"
 	"goflylivechat/tools"
+	"goflylivechat/ws"
 )
 
 func TestAgentSessionRollingMonth(t *testing.T) {
@@ -29,13 +30,16 @@ func TestAgentSessionRollingMonth(t *testing.T) {
 	if err := models.UpdateUserPass(f.from.Name, hashed); err != nil {
 		t.Fatal(err)
 	}
-	post := func(path, token, source string) *httptest.ResponseRecorder {
+	post := func(path, token, source string, cookies ...string) *httptest.ResponseRecorder {
 		form := url.Values{}
 		if path == "/check" {
 			form.Set("username", f.from.Name)
 			form.Set("password", password)
 		}
 		req := httptest.NewRequest("POST", origin+path, strings.NewReader(form.Encode()))
+		for _, value := range cookies {
+			req.AddCookie(&http.Cookie{Name: "gofly_agent", Value: value})
+		}
 		req.RemoteAddr = "192.0.2.175:1234"
 		req.Header.Set("Origin", source)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -63,7 +67,19 @@ func TestAgentSessionRollingMonth(t *testing.T) {
 		}
 		return res.Result.Token
 	}
-	check(post("/check", "", origin))
+	login := check(post("/check", "", origin))
+	sid := tools.ParseToken(login)["sid"]
+	renewed := tools.ParseToken(check(post("/agent/session", login, origin)))
+	if renewed["login_at"] == nil || renewed["login_at"] != tools.ParseToken(login)["login_at"] {
+		t.Fatal("renewal changed the original login time")
+	}
+	if tools.ParseToken(check(post("/check", "", origin, login)))["sid"] != sid {
+		t.Fatal("same browser login lost its session")
+	}
+	if sid == nil || sid == "" || renewed["sid"] != sid ||
+		tools.ParseToken(check(post("/check", "", origin)))["sid"] == sid {
+		t.Fatal("session identity must survive renewal and change on a new login")
+	}
 	tokenAt := func(age int64, legacy bool) string {
 		created := time.Now().Unix() - age
 		claims := map[string]interface{}{"kefu_name": f.from.Name, "kefu_id": f.from.ID, "create_time": created}
@@ -77,8 +93,12 @@ func TestAgentSessionRollingMonth(t *testing.T) {
 		return token
 	}
 	for _, token := range []string{tokenAt(29*day, false), tokenAt(day-60, true)} {
-		if check(post("/agent/session", token, origin)) == token {
+		next := check(post("/agent/session", token, origin))
+		if next == token {
 			t.Fatal("old token returned")
+		}
+		if tools.ParseToken(next)["sid"] != tools.ParseToken(check(post("/agent/session", token, origin)))["sid"] {
+			t.Fatal("concurrent renewals of a legacy login must share one identity")
 		}
 		if post("/agent/session", token, "https://other.test").Code != http.StatusForbidden {
 			t.Fatal("cross-origin renewal accepted")
@@ -122,4 +142,44 @@ func TestAgentSocketExpiresDespiteHeartbeat(t *testing.T) {
 	if time.Now().Unix() < now+2 {
 		t.Fatal("connection closed before expiration")
 	}
+}
+
+func TestAgentReconnectAndOtherLogin(t *testing.T) {
+	f := newTransferFixture(t)
+	server := httptest.NewServer(f.engine)
+	defer server.Close()
+	connect := func(session string, age int64, expected string) *websocket.Conn {
+		t.Helper()
+		token, err := tools.MakeToken(map[string]interface{}{
+			"kefu_name": f.from.Name, "kefu_id": f.from.ID, "create_time": time.Now().Unix() - age, "sid": session,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws_kefu?token="+url.QueryEscape(token), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		if expected == "pong" {
+			if err := conn.WriteJSON(map[string]string{"type": "ping"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		transferEvent(t, conn, expected)
+		return conn
+	}
+	first := connect("browser-a", 90, "pong")
+	renewed := connect("browser-a", 10, "pong")
+	ws.OneKefuMessage(f.from.Name, []byte(`{"type":"notice"}`))
+	transferEvent(t, first, "notice")
+	transferEvent(t, renewed, "notice")
+	first.Close()
+	reconnected := connect("browser-a", 10, "pong")
+	other := connect("browser-b", 0, "pong")
+	transferEvent(t, renewed, "close")
+	transferEvent(t, reconnected, "close")
+	connect("browser-a", 10, "close")
+	ws.BroadcastKefu([]byte(`{"type":"notice"}`), "")
+	transferEvent(t, other, "notice")
 }

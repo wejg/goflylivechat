@@ -19,10 +19,26 @@ func setAgentCookie(c *gin.Context, token string, age int) {
 }
 
 func issueAgentSession(c *gin.Context, agent models.User) {
-	now := time.Now().Unix()
+	issued := time.Now()
+	now := issued.Unix()
 	expires := now + middleware.AgentSessionSeconds
+	sid := c.GetString("agent_session")
+	loginAt := c.GetInt64("agent_login_at")
+	if sid == "" {
+		loginAt = issued.UnixMicro()
+		// A second password login in this browser shares its existing pages.
+		if cookie, err := c.Request.Cookie(agentCookieName); err == nil {
+			claims := tools.ParseToken(cookie.Value)
+			if claims["kefu_id"] == float64(agent.ID) && claims["kefu_name"] == agent.Name {
+				sid, _ = claims["sid"].(string)
+			}
+		}
+		if sid == "" {
+			sid = tools.Uuid()
+		}
+	}
 	token, err := tools.MakeToken(map[string]interface{}{
-		"kefu_name": agent.Name, "kefu_id": agent.ID, "create_time": now, "exp": expires,
+		"kefu_name": agent.Name, "kefu_id": agent.ID, "create_time": now, "exp": expires, "sid": sid, "login_at": loginAt,
 	})
 	if err != nil {
 		c.JSON(200, gin.H{"code": 500, "message": "Login temporarily unavailable"})

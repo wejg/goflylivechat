@@ -30,12 +30,13 @@ func TestVisitorHeartbeatReportsTeamPresence(t *testing.T) {
 	visitor := <-connected
 	stopWriter := visitor.StartWriter(true)
 	defer stopWriter()
-	defer KefuList.Delete(agent)
+	user := &User{Id: agent, Conn: visitor.Conn}
+	defer RemoveKefuFromList(user)
 	for _, online := range []bool{false, true, false} {
 		if online {
-			KefuList.Set(agent, &User{Conn: visitor.Conn})
+			AddKefuToList(user)
 		} else {
-			KefuList.Delete(agent)
+			RemoveKefuFromList(user)
 		}
 		visitor.handleFrame([]byte(`{"type":"ping"}`), true)
 		client.SetReadDeadline(time.Now().Add(time.Second))
