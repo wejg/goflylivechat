@@ -57,6 +57,10 @@ func Connect() error {
 	db.DB().SetConnMaxLifetime(5 * time.Minute)
 	DB = db
 	Migrate()
+	var charset string
+	err = db.Raw(`SELECT character_set_name FROM information_schema.columns
+		WHERE table_schema=DATABASE() AND table_name='visitor' AND column_name='visitor_id'`).Row().Scan(&charset)
+	legacyVisitorID = err == nil && (charset == "utf8" || charset == "utf8mb3")
 	if hasTable("ai_setting") {
 		if err := LoadAI(); err != nil {
 			return err

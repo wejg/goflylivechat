@@ -58,13 +58,11 @@ func PostHeader(url string, msg []byte, headers map[string]string) (string, erro
 	}
 	return string(body), nil
 }
+
+var mobileRe = regexp.MustCompile("(?i:Mobile|iPod|iPhone|Android|Opera Mini|BlackBerry|webOS|UCWEB|Blazer|PSP)")
+
 func IsMobile(userAgent string) bool {
-	mobileRe, _ := regexp.Compile("(?i:Mobile|iPod|iPhone|Android|Opera Mini|BlackBerry|webOS|UCWEB|Blazer|PSP)")
-	str := mobileRe.FindString(userAgent)
-	if str != "" {
-		return true
-	}
-	return false
+	return mobileRe.MatchString(userAgent)
 }
 
 // 发送http post请求数据为form

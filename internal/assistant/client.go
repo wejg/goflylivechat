@@ -16,15 +16,15 @@ import (
 )
 
 type Config struct {
-	KeyError       bool    `json:"key_error,omitempty"`
-	Enabled        bool    `json:"enabled"`
-	Images         bool    `json:"images"`
-	Base           string  `json:"base"`
-	Model          string  `json:"model"`
-	Key            string  `json:"-"`
-	Entries        []Entry `json:"-"`
-	Count          int     `json:"count"`
-	KnowledgeTitle string  `json:"knowledge_title"`
+	KeyError       bool           `json:"key_error,omitempty"`
+	Enabled        bool           `json:"enabled"`
+	Images         bool           `json:"images"`
+	Base           string         `json:"base"`
+	Model          string         `json:"model"`
+	Key            string         `json:"-"`
+	Entries        []indexedEntry `json:"-"`
+	Count          int            `json:"count"`
+	KnowledgeTitle string         `json:"knowledge_title"`
 }
 
 func ValidBase(s string) bool {

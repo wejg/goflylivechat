@@ -169,8 +169,8 @@ func (v Visitor) CanReply(mid uint) bool {
 	return v.ID != 0 && v.AIState().Mode != "human" && mid > v.AIAfterID
 }
 
-func setState(tx *gorm.DB, v Visitor, mode, reason string) error {
-	return tx.Model(&Visitor{}).Where("id=?", v.ID).UpdateColumns(map[string]any{"ai_mode": mode, "ai_reason": reason, "ai_until": 0}).Error
+func aiStateColumns(mode, reason string) map[string]any {
+	return map[string]any{"ai_mode": mode, "ai_reason": reason, "ai_until": 0}
 }
 
 func SetManual(id string, on bool) error {
@@ -184,7 +184,7 @@ func SetManual(id string, on bool) error {
 		return err
 	}
 	if on {
-		if err := setState(tx, v, "manual", ""); err != nil {
+		if err := tx.Model(&v).UpdateColumns(aiStateColumns("manual", "")).Error; err != nil {
 			return err
 		}
 	} else if v.AIState().Mode == "human" {
@@ -231,17 +231,17 @@ func FinishAI(v Visitor, mid uint, cfg *assistant.Config, d assistant.Decision, 
 		reason = "接待配置已更新，请人工确认"
 		d.Reply = ""
 	}
+	var state map[string]any
 	if reason != "" {
-		if err := setState(tx, current, "notice", reason); err != nil {
-			return 0, err
-		}
+		state = aiStateColumns("notice", reason)
 		if d.Reply == "" {
+			if err := tx.Model(&current).UpdateColumns(state).Error; err != nil {
+				return 0, err
+			}
 			return 0, tx.Commit().Error
 		}
 	} else if current.AIMode != "" {
-		if err := setState(tx, current, "", ""); err != nil {
-			return 0, err
-		}
+		state = aiStateColumns("", "")
 	}
 	if d.Reply == "" {
 		return 0, nil
@@ -253,7 +253,7 @@ func FinishAI(v Visitor, mid uint, cfg *assistant.Config, d assistant.Decision, 
 	if err := queueAppPush(tx, &msg); err != nil {
 		return 0, err
 	}
-	if err := updatePreview(tx, current.ID, msg.Content); err != nil {
+	if err := updatePreview(tx, current.ID, msg.Content, state); err != nil {
 		return 0, err
 	}
 	return msg.ID, tx.Commit().Error

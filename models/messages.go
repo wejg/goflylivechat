@@ -41,6 +41,20 @@ type MessageKefu struct {
 	AutoReplyType   string  `json:"auto_reply_type,omitempty"`
 }
 
+func FindMessageParticipants(visitorID, agentName string) (Visitor, User, error) {
+	var v Visitor
+	var u User
+	err := DB.Raw(`
+		SELECT v.id,v.visitor_id,v.to_id,v.name,v.avator,v.extra,v.ai_mode,v.ai_until,
+		       u.id,u.name,u.nickname,u.avator
+		FROM visitor v JOIN user u ON u.name=?
+		WHERE v.visitor_id=? AND v.deleted_at IS NULL AND u.deleted_at IS NULL`,
+		agentName, visitorID).Row().Scan(
+		&v.ID, &v.VisitorId, &v.ToId, &v.Name, &v.Avator, &v.Extra, &v.AIMode, &v.AIUntil,
+		&u.ID, &u.Name, &u.Nickname, &u.Avator)
+	return v, u, err
+}
+
 func CreateMessage(kefuID string, visitorID string, content string, mesType string, clientMessageID ...string) (uint, error) {
 	id, _, err := SaveMessage(kefuID, visitorID, content, mesType, clientMessageID...)
 	return id, err
@@ -110,7 +124,7 @@ func CreateFAQExchange(kefuID, visitorID, question, answer, clientID string) (ui
 	if err := tx.Create(&reply).Error; err != nil {
 		return 0, reply, false, err
 	}
-	if err := updatePreview(tx, visitor.ID, answer); err != nil {
+	if err := updatePreview(tx, visitor.ID, answer, nil); err != nil {
 		return 0, reply, false, err
 	}
 	if err := tx.Commit().Error; err != nil {
@@ -165,17 +179,16 @@ func createMessage(kefuID, visitorID, content, mesType, autoReplyType string, vi
 		}
 		return existing.ID, false, nil
 	}
+	var state map[string]any
 	if mesType == "kefu" && (AIEnabled() || visitor.AIMode != "") && autoReplyType == "" {
-		if err := setState(tx, visitor, "manual", ""); err != nil {
-			return 0, false, err
-		}
+		state = aiStateColumns("manual", "")
 	}
 	if mesType == "kefu" {
 		if err := queueAppPush(tx, &msg); err != nil {
 			return 0, false, err
 		}
 	}
-	if err := updatePreview(tx, visitor.ID, content); err != nil {
+	if err := updatePreview(tx, visitor.ID, content, state); err != nil {
 		return 0, false, err
 	}
 	if err := tx.Commit().Error; err != nil {
@@ -188,7 +201,7 @@ func (m Message) Matches(agent, visitor, kind string) bool {
 	return m.KefuId == agent && m.VisitorId == visitor && m.MesType == kind
 }
 
-func updatePreview(tx *gorm.DB, id uint, content string) error {
+func updatePreview(tx *gorm.DB, id uint, content string, state map[string]any) error {
 	// Legacy visitor.last_message is utf8mb3 VARCHAR(500). The message keeps the full utf8mb4 text.
 	preview := []rune(content)
 	if len(preview) > 500 {
@@ -199,7 +212,11 @@ func updatePreview(tx *gorm.DB, id uint, content string) error {
 			preview[i] = '…'
 		}
 	}
-	return tx.Model(&Visitor{}).Where("id=?", id).Update("last_message", string(preview)).Error
+	if state == nil {
+		state = map[string]any{}
+	}
+	state["last_message"] = string(preview)
+	return tx.Model(&Visitor{}).Where("id=?", id).Updates(state).Error
 }
 
 func FindMessageByClientID(clientMessageID string) (Message, bool, error) {
@@ -240,9 +257,15 @@ type VisitorUnread struct {
 	LastMessageID uint
 }
 
+var legacyVisitorID bool
+
 func FindKefuUnreadMessages() ([]VisitorUnread, error) {
 	var counts []VisitorUnread
-	// Aggregate the indexed unread subset before joining legacy utf8 visitor IDs.
+	// Convert only the grouped IDs so the legacy visitor index remains usable.
+	indexHint := ""
+	if legacyVisitorID {
+		indexHint = " AND visitor.visitor_id=CONVERT(totals.visitor_id USING utf8)"
+	}
 	err := DB.Raw(`
 		SELECT totals.visitor_id, totals.unread, totals.last_message_id
 		FROM (
@@ -250,7 +273,7 @@ func FindKefuUnreadMessages() ([]VisitorUnread, error) {
 			FROM message WHERE mes_type='visitor' AND status='unread' AND deleted_at IS NULL
 			GROUP BY visitor_id
 		) AS totals
-		JOIN visitor ON visitor.visitor_id=totals.visitor_id
+		JOIN visitor ON visitor.visitor_id=totals.visitor_id` + indexHint + `
 		WHERE visitor.deleted_at IS NULL`).Scan(&counts).Error
 	return counts, err
 }
@@ -268,8 +291,14 @@ func FindLastMessage(visitorIDs []string) ([]Message, error) {
 	if len(visitorIDs) == 0 {
 		return messages, nil
 	}
-	latest := DB.Model(&Message{}).Select("MAX(id)").Where("visitor_id IN (?)", visitorIDs).Group("visitor_id").SubQuery()
-	err := DB.Select("visitor_id,id,content").Where("id IN (?)", latest).Find(&messages).Error
+	// Seek the newest live message per online visitor instead of grouping their entire history.
+	err := DB.Raw(`
+		SELECT m.visitor_id, m.id, m.content
+		FROM visitor v JOIN message m ON m.id=(
+			SELECT id FROM message WHERE visitor_id=v.visitor_id AND deleted_at IS NULL
+			ORDER BY id DESC LIMIT 1
+		)
+		WHERE v.visitor_id IN (?) AND v.deleted_at IS NULL`, visitorIDs).Scan(&messages).Error
 	return messages, err
 }
 

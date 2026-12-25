@@ -151,3 +151,25 @@ func TestAgentReplacementReceivesMessagesAfterOldConnectionCloses(t *testing.T) 
 		t.Fatalf("missing message after replacement: %v", err)
 	}
 }
+
+func TestMessageParticipantsRespectRouteAndDeletion(t *testing.T) {
+	f := newTransferFixture(t)
+	form := url.Values{"type": {"visitor"}, "from_id": {f.visitor.VisitorId}, "to_id": {f.to.Name}, "content": {"test"}}
+	send := func() int { return f.request(t, "POST", "/2/message", "", form).Code }
+	if send() != 400 {
+		t.Fatal("accepted wrong route")
+	}
+	form.Set("to_id", f.from.Name)
+	if err := models.DB.Delete(&f.from).Error; err != nil {
+		t.Fatal(err)
+	}
+	if send() != 400 {
+		t.Fatal("accepted deleted agent")
+	}
+	if err := models.DB.Delete(&f.visitor).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := models.FindMessageParticipants(f.visitor.VisitorId, f.to.Name); err == nil {
+		t.Fatal("returned deleted visitor")
+	}
+}

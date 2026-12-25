@@ -103,10 +103,9 @@ func SendMessageV2(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 400, "msg": "消息类型无效"})
 		return
 	}
-	visitorInfo := models.FindVisitorByVistorId(fromId)
-	kefuInfo := models.FindUser(toId)
+	visitorInfo, kefuInfo, lookupErr := models.FindMessageParticipants(fromId, toId)
 
-	if kefuInfo.ID == 0 || visitorInfo.ID == 0 || visitorInfo.ToId != kefuInfo.Name {
+	if lookupErr != nil || kefuInfo.ID == 0 || visitorInfo.ID == 0 || visitorInfo.ToId != kefuInfo.Name {
 		c.JSON(200, gin.H{
 			"code": 400,
 			"msg":  "用户不存在",

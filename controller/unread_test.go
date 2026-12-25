@@ -240,8 +240,36 @@ func TestTeamUnreadSkipsDeletedRowsAndOrphans(t *testing.T) {
 	if err := models.DB.Create(&models.Message{VisitorId: "orphan", MesType: "visitor", Status: "unread", Content: "orphan"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Converting a four-byte orphan ID to utf8mb3 can produce a real visitor's ID.
+	if err := models.DB.Create(&models.Visitor{VisitorId: "missing?"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := models.DB.Create(&models.Message{VisitorId: "missing😀", MesType: "visitor", Status: "unread"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	got := unreadRequest(t, engine, "GET", "/message_unread", nil, false)
 	if got.Code != 200 || got.Result.Total != 2 || got.Result.Counts["unread-a"] != 1 || got.Result.Counts["unread-offline"] != 1 || got.Result.LastMessageID != messages[4].ID {
 		t.Fatalf("invalid unread summary: %+v", got)
+	}
+}
+
+func TestLatestOnlineMessagesSkipDeletedRows(t *testing.T) {
+	_, messages := unreadFixture(t)
+	if err := models.DB.Delete(&messages[2]).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := models.DB.Where("visitor_id=?", "unread-b").Delete(&models.Visitor{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := models.FindLastMessage([]string{"unread-a", "unread-b", "unread-offline", "missing"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("latest rows: %d, %v", len(got), err)
+	}
+	ids := map[string]uint{}
+	for _, m := range got {
+		ids[m.VisitorId] = m.ID
+	}
+	if ids["unread-a"] != messages[1].ID || ids["unread-offline"] != messages[4].ID {
+		t.Fatal(ids)
 	}
 }

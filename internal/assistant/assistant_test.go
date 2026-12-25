@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -206,5 +207,51 @@ func TestRestoreDoesNotConfirmPayment(t *testing.T) {
 	d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, []Entry{{"恢复购买", "恢复完成不代表会员已生效"}}, "")
 	if why != "" || d.Reply != text {
 		t.Fatal(why)
+	}
+}
+
+func TestSearchRanking(t *testing.T) {
+	entries, err := Parse(`#### A1｜充值
+**可以这样回**：查看订单
+#### A2｜登录
+**可以这样回**：检查线路
+#### A3｜线路，线路
+**可以这样回**：重试
+#### A4｜节点
+**可以这样回**：切换线路
+#### A5｜其他
+**可以这样回**：充值
+#### A6｜节点
+**可以这样回**：稍后重试`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Search(entries, "节点", "充值")
+	want := []string{"节点", "线路，线路", "节点", "登录", "充值"}
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for i, q := range want {
+		if got[i].Question != q {
+			t.Fatal(got)
+		}
+	}
+	if got := Search(entries, "线，路", ""); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func BenchmarkSearch(b *testing.B) {
+	var md strings.Builder
+	for i := 0; i < 500; i++ {
+		fmt.Fprintf(&md, "#### A%d｜安卓手机连接失败%d\n**可以这样回**：请检查网络，切换线路后重新连接。\n", i, i)
+	}
+	entries, err := Parse(md.String())
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Search(entries, "Android 连不上", "换过节点")
 	}
 }
