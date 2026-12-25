@@ -118,6 +118,9 @@ func NewVisitorServer(c *gin.Context) {
 	}
 	lastID := AddVisitorToList(user)
 	defer removeVisitorConnection(user)
+	if c.Query("sync") == "1" && (models.AIEnabled() || visitorInfo.AIMode != "") {
+		sendAIState(user, models.FindVisitorByVistorId(user.Id).AIState())
+	}
 	// The initial history request may have finished before this socket was registered.
 	if c.Query("sync") == "1" {
 		_ = WriteJSON(user, TypeMessage{Type: "historySync", Data: lastID})

@@ -44,7 +44,7 @@ func ValidateAppChatConfig() error {
 	if !AppChatEnabled() {
 		return nil
 	}
-	if !validAppSecret(os.Getenv("GOFLY_JWT_SECRET")) {
+	if !ValidJWTSecret() {
 		return errors.New("GOFLY_JWT_SECRET requires a random signing key of at least 32 bytes and 8 distinct characters")
 	}
 	u, err := url.Parse(os.Getenv("GOFLY_APP_API_BASE_URL"))
@@ -73,6 +73,8 @@ func ValidateAppChatConfig() error {
 	}
 	return nil
 }
+
+func ValidJWTSecret() bool { return validAppSecret(os.Getenv("GOFLY_JWT_SECRET")) }
 
 func validAppSecret(key string) bool {
 	if len(key) < 32 || strings.ContainsAny(key, "\r\n") {

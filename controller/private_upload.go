@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
 	"goflylivechat/models"
+	"goflylivechat/tools"
 	"mime"
 	"net/http"
 	"net/url"
@@ -90,6 +91,14 @@ func checkMessageUploads(content, visitorID string) error {
 
 func privateUploadPath(c *gin.Context, filePath, name string) (string, bool) {
 	if !common.AppChatEnabled() {
+		if cfg := models.AI(); cfg != nil && cfg.Enabled && cfg.Images && c.Request.URL.Path == "/uploadimg" {
+			if id, _ := tools.ParseToken(c.GetHeader("token"))["visitor_id"].(string); id != "" {
+				if _, err := models.RecordPrivateUpload(filePath, name, id, ""); err != nil {
+					c.JSON(500, gin.H{"code": 500, "msg": "图片归属保存失败"})
+					return "", false
+				}
+			}
+		}
 		return filePath, true
 	}
 	v, _ := c.Get("visitor_id")

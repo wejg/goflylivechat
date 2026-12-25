@@ -8,6 +8,10 @@ import (
 )
 
 type Visitor struct {
+	AIAfterID uint   `json:"-" gorm:"column:ai_after_id"`
+	AIMode    string `json:"-" gorm:"column:ai_mode"`
+	AIReason  string `json:"-" gorm:"column:ai_reason"`
+	AIUntil   int64  `json:"-" gorm:"column:ai_until"`
 	Model
 	Name        string `json:"name"`
 	Avator      string `json:"avator"`

@@ -20,6 +20,23 @@ type migration struct {
 func migrations() []migration {
 	return []migration{
 		{
+			name:    "恢复接待时跳过旧消息",
+			applied: func() bool { return hasColumn("visitor", "ai_after_id") },
+			stmt:    "ALTER TABLE visitor ADD ai_after_id bigint unsigned NOT NULL DEFAULT 0",
+		},
+		{
+			name:    "AI 接待配置",
+			applied: func() bool { return hasTable("ai_setting") },
+			stmt: "CREATE TABLE ai_setting (id int PRIMARY KEY, enabled boolean, images boolean, " +
+				"base varchar(512), model varchar(128), secret blob, knowledge mediumtext) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		},
+		{
+			name:    "AI 接待状态",
+			applied: func() bool { return hasColumn("visitor", "ai_mode") },
+			stmt: "ALTER TABLE visitor ADD ai_mode varchar(16) NOT NULL DEFAULT '', " +
+				"ADD ai_reason varchar(80) NOT NULL DEFAULT '', ADD ai_until bigint NOT NULL DEFAULT 0, ADD INDEX idx_ai_mode(ai_mode)",
+		},
+		{
 			name:    "message 区分离线、关键词及人工回复",
 			applied: func() bool { return hasColumn("message", "auto_reply_type") },
 			stmt:    "ALTER TABLE `message` ADD COLUMN `auto_reply_type` varchar(20) NOT NULL DEFAULT ''",

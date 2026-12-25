@@ -9,6 +9,10 @@ import (
 )
 
 func InitApiRouter(engine *gin.Engine) {
+	engine.GET("/ai/settings", middleware.JwtApiMiddleware, middleware.RbacAuth, controller.AISettings)
+	engine.POST("/ai/settings", middleware.JwtApiMiddleware, middleware.RbacAuth, controller.AISettings)
+	engine.GET("/ai/states", middleware.JwtApiMiddleware, controller.AIStates)
+	engine.POST("/ai/manual", middleware.JwtApiMiddleware, controller.ManualReception)
 	engine.POST("/visitor/session", controller.PostAppSession)
 	engine.GET("/visitor/session", controller.GetAppSession)
 	engine.DELETE("/visitor/session", controller.DeleteAppSession)

@@ -243,6 +243,7 @@
                 <button :aria-pressed="String(settingsTab==='password')" @click="settingsTab='password'"><i aria-hidden="true" class="el-icon-lock"></i>修改密码</button>
                 <button v-if="kefuInfo.uid===1" :aria-pressed="String(settingsTab==='team')" @click="settingsTab='team'"><i aria-hidden="true" class="el-icon-user-solid"></i>添加客服</button>
                 <button :aria-pressed="String(settingsTab==='config')" @click="settingsTab='config'"><i aria-hidden="true" class="el-icon-setting"></i>系统配置</button>
+                <button v-if="kefuInfo.uid===1" :aria-pressed="String(settingsTab==='ai')" @click="openAISettings"><i aria-hidden="true" class="el-icon-chat-dot-round"></i>AI 客服</button>
             </nav>
             <div class="settings-grid">
                 <!-- Profile Card -->
@@ -352,6 +353,45 @@
                 </el-form>
             </section>
 
+            <section v-if="kefuInfo.uid===1" v-show="settingsTab==='ai'" class="studio-card profile-form" v-loading="aiBusy">
+                <div class="studio-card-head">
+                    <div>
+                        <h2 class="studio-card-title">AI 客服</h2>
+                        <p class="studio-card-desc">全天接待，保留常见问题。开启后停用关键词和离线自动回复。</p>
+                    </div>
+                </div>
+                <p v-if="aiError" role="alert" style="color:#b42318"><{aiError}>
+                    <el-button type="text" @click="requestAI(null)" :disabled="aiBusy">重新加载并放弃修改</el-button>
+                </p>
+                <div v-if="aiSaved" role="status" style="margin-bottom:18px;line-height:1.8">
+                    <el-tag :type="aiSaved.enabled?'success':'info'">已保存 · 自动接待<{aiSaved.enabled?'开启':'关闭'}></el-tag>
+                    <el-tag v-if="aiDirty" type="warning">有修改未保存</el-tag>
+                    <p class="studio-card-desc">点击“保存并生效”后更新。开启后从下一条新咨询开始接待，不补答历史消息。</p>
+                </div>
+                <el-form class="studio-form" label-position="top" :disabled="aiBusy || !aiLoaded" @submit.native.prevent="saveAI">
+                    <el-form-item label="自动接待"><el-switch aria-label="自动接待" v-model="ai.enabled"></el-switch></el-form-item>
+                    <el-form-item label="接口根地址"><el-input v-model.trim="ai.base" placeholder="https://api.example.com/v1" maxlength="512"></el-input></el-form-item>
+                    <el-form-item label="模型名称"><el-input v-model.trim="ai.model" placeholder="填写服务商提供的模型 ID" maxlength="128"></el-input></el-form-item>
+                    <el-form-item label="API Key"><el-input type="password" autocomplete="new-password" v-model.trim="aiKey" :placeholder="aiHasKey ? '已保存，留空沿用。更换地址需重新填写' : '输入密钥'"></el-input></el-form-item>
+                    <el-form-item label="自动识别图片">
+                        <el-switch aria-label="自动识别图片" v-model="ai.images"></el-switch>
+                        <p class="studio-card-desc">聊天文字会脱敏。开启识图后，客户上传的截图将原样发送至模型服务商。</p>
+                    </el-form-item>
+                    <el-form-item label="客服知识库">
+                        <div v-if="aiLoaded && ai.count" style="line-height:1.6;overflow-wrap:anywhere">
+                            <strong><{ai.knowledge_title}></strong>
+                            <p class="studio-card-desc">已载入 · 可检索 <{ai.count}> 条，修改其他设置无需重新上传。</p>
+                        </div>
+                        <p v-else-if="aiLoaded">尚未上传知识库</p>
+                        <input hidden ref="knowledge" aria-label="上传 Markdown 知识库" type="file" accept=".md" @change="aiFile=$event.target.files[0] || null">
+                        <el-button size="small" @click="$refs.knowledge.click()"><{ai.count?'替换知识库':'上传知识库'}></el-button>
+                        <div v-if="aiFile" style="overflow-wrap:anywhere">待保存 · <{aiFile.name}>
+                            <el-button type="text" @click="aiFile=null;$refs.knowledge.value=''">取消选择</el-button>
+                        </div>
+                    </el-form-item>
+                    <el-button type="primary" :disabled="!aiLoaded || aiBusy || !aiDirty" @click="saveAI">保存并生效</el-button>
+                </el-form>
+            </section>
             <!-- System Config Card -->
             <section class="studio-card profile-form" v-show="settingsTab==='config'">
                 <div class="studio-card-head">

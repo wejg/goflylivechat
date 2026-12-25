@@ -125,7 +125,7 @@ func NotifyRead(sender string) {
 	BroadcastKefu(data, sender)
 }
 
-func KefuMessage(visitorId, content string, kefuInfo models.User, messageID uint, clientMessageID string) {
+func KefuMessage(visitorId, content string, kefuInfo models.User, messageID uint, clientMessageID string, autoType ...string) {
 	reply := ClientMessage{
 		MessageId:       messageID,
 		ClientMessageID: clientMessageID,
@@ -136,6 +136,9 @@ func KefuMessage(visitorId, content string, kefuInfo models.User, messageID uint
 		ToId:            visitorId,
 		Content:         content,
 		IsKefu:          "yes",
+	}
+	if len(autoType) > 0 {
+		reply.AutoReplyType = autoType[0]
 	}
 	except := ""
 	if clientMessageID != "" {

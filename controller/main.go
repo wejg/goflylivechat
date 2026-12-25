@@ -79,6 +79,7 @@ func PostInstall(c *gin.Context) {
 		})
 		return
 	}
+	models.Migrate()
 	models.LoadConfigs()
 	c.JSON(200, gin.H{
 		"code": 200,

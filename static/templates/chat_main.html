@@ -47,7 +47,7 @@
                                     <span class="visitor-online-dot" aria-hidden="true"></span>
                                 </div>
                                 <div class="visitor-item-body">
-                                    <div class="visitor-item-name"><{item.username}></div>
+                                    <div class="visitor-item-name"><strong style="color:#ad4600" v-if="needsAttention(item.uid)">需关注 · </strong><{item.username}></div>
                                     <div class="lastNewMsg"><{item.last_message || '已接入会话'}></div>
                                 </div>
                             </div>
@@ -69,7 +69,7 @@
                                     <span v-if="item.status==1" class="visitor-online-dot" aria-hidden="true"></span>
                                 </div>
                                 <div class="visitor-item-body">
-                                    <div class="visitor-item-name"><{item.name}></div>
+                                    <div class="visitor-item-name"><strong style="color:#ad4600" v-if="needsAttention(item.visitor_id)">需关注 · </strong><{item.name}></div>
                                     <div class="lastNewMsg"><{item.last_message || '暂无最新消息'}></div>
                                 </div>
                             </div>
@@ -100,10 +100,15 @@
                         <span class="stage-status-dot" :class="{'is-active': chatTitleType==='success'}" aria-hidden="true"></span>
                         <div class="stage-title-group">
                             <h2 class="stage-title"><{chatTitle}></h2>
+                            <span v-if="needsAttention(currentGuest)" role="status" style="color:#ad4600;font-size:12px"><{aiStates[currentGuest].reason}></span>
                             <span v-if="chatInputing" class="stage-typing"><{chatInputing}></span>
                         </div>
                     </div>
                     <div class="stage-header-actions">
+                        <label v-if="currentGuest" style="display:flex;align-items:center;gap:6px;font-size:13px" title="开启后暂停自动回复，关闭后从下一条新消息恢复">
+                            人工接待
+                            <el-switch aria-label="人工接待" :value="manualActive" :disabled="!modesReady || changingMode" @change="setManual"></el-switch>
+                        </label>
                         <button type="button" class="inspector-toggle" aria-controls="visitor-tools"
                                 :aria-expanded="String(!inspectorHidden)" @click="inspectorHidden=!inspectorHidden">
                             <i class="el-icon-s-fold" aria-hidden="true"></i>
@@ -408,7 +413,7 @@
             },
             visitorExtra:[],
             visitorInfoExpanded:false,
-            visitors:[],
+            aiStates:{},modesReady:false,changingMode:false,visitors:[],
             visitorCount:0,
             visitorCurrentPage:1,
             visitorPageSize:20,
@@ -446,12 +451,43 @@
             },
         },
         computed: {
+            manualActive(){
+                const state=this.aiStates[this.currentGuest];
+                return !!state && state.mode==='human';
+            },
             sendDisabled(){
                 return !!this.uploadingTo && this.uploadingTo===this.currentGuest ||
                     this.outbox.some(item=>item.visitor_id===this.currentGuest && item.sending);
             },
         },
         methods: {
+            needsAttention(id){
+                const s=this.aiStates[id];
+                return s && s.mode==='notice';
+            },
+            loadAIStates(){
+                const version=this._aiVersion || 0;
+                $.ajax({url:'/ai/states',headers:{token:localStorage.getItem('token')},timeout:10000,
+                    success:r=>{
+                        if(r.code!==200){this.$message.error('无法获取接待状态');return;}
+                        if(version!==(this._aiVersion || 0)){this.loadAIStates();return;}
+                        this.aiStates=r.result;
+                        this.modesReady=true;
+                    },
+                    error:()=>this.$message.error('无法获取接待状态，请刷新重试')
+                });
+            },
+            setManual(on){
+                const id=this.currentGuest;
+                if(!id || !this.modesReady || this.changingMode) return;
+                this.changingMode=true;
+                $.ajax({url:'/ai/manual',type:'POST',headers:{token:localStorage.getItem('token')},timeout:10000,
+                    data:{visitor_id:id,manual:String(on)},
+                    success:r=>{if(r.code!==200) this.$message.error(r.msg || '切换失败');},
+                    error:()=>this.$message.error('接待状态未确认，正在重新获取'),
+                    complete:()=>{this.changingMode=false;this.loadAIStates();}
+                });
+            },
             messageName(item){
                 if(item.is_kefu || this.visitor.visitor_id!==this.currentGuest || !this.visitor.id){return item.name;}
                 return this.visitor.name;
@@ -523,6 +559,7 @@
                 },1500);
             },
             OnOpen() {
+                this.loadAIStates();
                 clearTimeout(this._inboxTimer);
                 this.sendKefuOnline();
                 this.getOnlineVisitors();
@@ -535,6 +572,11 @@
             OnMessage(e) {
                 const redata = JSON.parse(e.data);
                 switch (redata.type){
+                    case "aiState":
+                        this._aiVersion=(this._aiVersion || 0)+1;
+                        if(redata.data.state.mode) this.$set(this.aiStates,redata.data.id,redata.data.state);
+                        else this.$delete(this.aiStates,redata.data.id);
+                        return;
                     case "teamRead":
                         this.getUnreadMessages(true);
                         return;

@@ -51,6 +51,8 @@ func messageSaveFailed(c *gin.Context, err error) bool {
 	switch {
 	case err == nil:
 		return false
+	case errors.Is(err, models.ErrFAQPaused):
+		c.JSON(200, gin.H{"code": 409, "msg": "当前由人工处理，请直接发送消息"})
 	case errors.Is(err, models.ErrFAQMessageConflict), errors.Is(err, models.ErrMessageConflict):
 		c.JSON(200, gin.H{"code": 409, "msg": "消息已变化，请刷新后重试"})
 	default:
@@ -69,6 +71,10 @@ func SendMessageV2(c *gin.Context) {
 			return
 		}
 		fromId = trusted
+	}
+	if !common.AppChatEnabled() && models.AIEnabled() && (fromId == "" || tools.ParseToken(c.GetHeader("token"))["visitor_id"] != fromId) {
+		c.JSON(403, gin.H{"code": 403, "msg": "请刷新客服页面后重试"})
+		return
 	}
 	toId := c.PostForm("to_id")
 	content := c.PostForm("content")
@@ -160,7 +166,11 @@ func SendMessageV2(c *gin.Context) {
 			go SendNoticeEmail(kefuInfo.Name, content+"|"+visitorInfo.Name, content)
 		}
 		if faqReply.ID == 0 {
-			go ws.VisitorAutoReply(visitorInfo, kefuInfo, content, messageID)
+			if cfg := models.AI(); cfg != nil && cfg.Enabled {
+				go ws.AIReply(visitorInfo, kefuInfo, messageID, cfg)
+			} else {
+				go ws.VisitorAutoReply(visitorInfo, kefuInfo, content, messageID)
+			}
 		} else {
 			ws.KefuMessage(visitorInfo.VisitorId, faqReply.Content, kefuInfo, faqReply.ID, "")
 		}
@@ -212,6 +222,9 @@ func SendKefuMessage(c *gin.Context) {
 		return
 	}
 	if created {
+		if models.AIEnabled() || visitorInfo.AIMode != "" {
+			ws.PublishAIState(visitorInfo.VisitorId)
+		}
 		ws.VisitorMessage(visitorInfo.VisitorId, content, kefuInfo, messageID)
 		ws.KefuMessage(visitorInfo.VisitorId, content, kefuInfo, messageID, clientMessageID)
 	}
@@ -414,6 +427,9 @@ func GetMessagespages(c *gin.Context) {
 	}
 	agent := c.GetString("kefu_name")
 	for _, item := range list {
+		if agent == "" && item.AutoReplyType == "ai" {
+			item.AutoReplyType = ""
+		}
 		if agent == "" || item.MesType != "kefu" || item.KefuId != agent {
 			item.ClientMessageID = nil
 		}

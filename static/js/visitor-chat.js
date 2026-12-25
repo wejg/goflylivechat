@@ -21,7 +21,7 @@ new Vue({
         attachment:null,
         imageViewer:'',
         serviceKnown:false,
-        chatTitle:"正在连接...",
+        aiMode:"",chatTitle:"正在连接...",
         visitor:{},
         face:[],
         showKfonline:false,
@@ -53,7 +53,12 @@ new Vue({
         },
     },
     computed:{
+        supportStatus(){
+            if(this.socketClosed || this.sessionFailed) return this.chatTitle;
+            return this.aiMode==='ai' ? '客服在线' : this.chatTitle;
+        },
         composerStatus(){
+            if(this.aiMode==='ai') return '';
             if(!this.messageSaved) return '';
             if(this.faqMode) return '消息已保存';
             return !this.showKfonline && !this.serviceOpen ? '留言已保存，客服将在服务时间查看' : '';
@@ -95,6 +100,7 @@ new Vue({
             }
         },
         guidanceText(){
+            if(this.aiMode==='ai') return '请描述遇到的问题，也可以补充设备型号和报错提示。';
             if(this.showKfonline) return this.kefuInfo.welcome || '描述遇到的问题，也可以附上截图，方便客服了解情况。';
             if(!this.serviceKnown) return '请描述遇到的问题，也可以附上截图。';
             if(!this.serviceOpen) return '当前为非服务时间。请描述问题并附上截图，客服将在服务时间查看留言。';
@@ -119,9 +125,12 @@ new Vue({
             const day=date.toDateString()===now.toDateString() ? '' : date.toDateString()===yesterday.toDateString() ? '昨天 ' : (date.getFullYear()===now.getFullYear() ? '' : date.getFullYear()+'年')+(date.getMonth()+1)+'月'+date.getDate()+'日 ';
             return day+this.digit(date.getHours())+':'+this.digit(date.getMinutes());
         },
+        isNotice(item){
+            return item.auto_reply_type==='offline';
+        },
         isConsecutive(item){
             const previous=this.msgList[this.msgList.indexOf(item)-1];
-            return previous && !previous.auto_reply_type && !item.auto_reply_type && previous.is_kefu===item.is_kefu && !this.messageTime(item);
+            return previous && !this.isNotice(previous) && !this.isNotice(item) && previous.is_kefu===item.is_kefu && !this.messageTime(item);
         },
         onComposerKeydown(event){
             if(event.key!=='Enter' || event.isComposing || event.keyCode===229 || event.shiftKey) return;
@@ -166,6 +175,7 @@ new Vue({
                 this.getHistoryMessage();
             }
             this.connectedOnce=true;
+            this.aiMode='';
             this.chatTitle='已连接，正在获取客服状态…';
             this.socketClosed=false;
             this.getNotice();
@@ -173,6 +183,11 @@ new Vue({
         OnMessage:function(e) {
             this.socketClosed=false;
             const redata = JSON.parse(e.data);
+            if(redata.type==='aiEnabled'){
+                if(!this.aiMode || this.aiMode==='ai') this.aiMode=redata.data?'ai':'';
+                return;
+            }
+            if(redata.type==='aiState'){this.aiMode=redata.data || '';return;}
             if(redata.type==='historySync'){
                 this._syncID=redata.data;
                 this.checkHistoryGap();
@@ -250,7 +265,7 @@ new Vue({
                 this.msgList.push(content);this.sortMessages();this.trimMessages();this.scrollBottom();
             }else{this.hasNewer=true;this.newerVersion++;}
             if(fromSocket){
-                notify(msg.name,{body:msg.content,icon:msg.avator},notification=>{
+                notify(msg.name,{body:msg.content,icon:'/static/images/4.jpg'},notification=>{
                     window.focus();notification.close();
                 });
                 flashTitle();
@@ -296,7 +311,7 @@ new Vue({
             let sent=false;
             const data={type:'visitor',content:item.rawContent,client_message_id:item.client_message_id,from_id:item.visitor_id,to_id:this.visitor.to_id};
             if(item.faqId) data.faq_id=item.faqId;
-            $.ajax({url:'/2/message',type:'post',timeout:15000,data,
+            $.ajax({url:'/2/message',type:'post',timeout:15000,data,headers:{token:this.visitor.token||''},
                 success:res=>{
                     if(item.visitor_id!==this.visitor.visitor_id) return;
                     if(res.code!==200 || !res.result || !res.result.message_id){
@@ -603,7 +618,7 @@ new Vue({
             if(APP_CHAT_ENABLED) form.append('visitor_id',this.visitor.visitor_id);
             const visitor=this.visitor.visitor_id;
             this._uploadRequest=$.ajax({url:item.image ? '/uploadimg' : '/uploadfile',type:'post',timeout:120000,
-                data:form,contentType:false,processData:false,dataType:'json',
+                data:form,headers:{token:this.visitor.token||''},contentType:false,processData:false,dataType:'json',
                 xhr:()=>{
                     const xhr=new XMLHttpRequest();
                     xhr.upload.addEventListener('progress',event=>{if(event.lengthComputable && this.attachment===item) item.progress=Math.round(event.loaded/event.total*100);});

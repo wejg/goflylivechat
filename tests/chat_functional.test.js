@@ -1206,3 +1206,28 @@ test('an old inbox snapshot cannot reverse newer online, offline or preview even
     assert.equal(c.app.users[1].last_message,'live preview');
     assert.equal(c.app._onlineLoading,null);
 });
+
+test('generated replies render as regular agent messages and do not show a waiting status',()=>{
+    const {app}=chat();
+    app.socketClosed=false;
+    app.OnMessage({data:JSON.stringify({type:'aiState',data:'ai'})});
+    assert.equal(app.supportStatus,'客服在线');
+    app.OnMessage({data:JSON.stringify({type:'message',data:{message_id:100,id:'qa-agent',content:'你好',auto_reply_type:'ai'}})});
+    assert.equal(app.msgList[0].is_kefu,true);
+    assert.equal(app.isNotice(app.msgList[0]),false);
+    assert.equal(app.isNotice({auto_reply_type:'offline'}),true);
+});
+test('manual reception belongs to the selected visitor, alerts never activate it',()=>{
+    const {app,requests}=chat('agent');
+    app.currentGuest='first';app.modesReady=true;
+    app.aiStates.first={mode:'notice'};
+    assert.equal(app.manualActive,false);
+    app.setManual(true);
+    assert.equal(requests.at(-1).data.visitor_id,'first');
+    assert.equal(requests.at(-1).data.manual,'true');
+    app.currentGuest='second';
+    app.OnMessage({data:JSON.stringify({type:'aiState',data:{id:'first',state:{mode:'human'}}})});
+    assert.equal(app.manualActive,false);
+    app.currentGuest='first';
+    assert.equal(app.manualActive,true);
+});

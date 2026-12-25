@@ -57,6 +57,11 @@ func Connect() error {
 	db.DB().SetConnMaxLifetime(5 * time.Minute)
 	DB = db
 	Migrate()
+	if hasTable("ai_setting") {
+		if err := LoadAI(); err != nil {
+			return err
+		}
+	}
 	LoadConfigs()
 	return nil
 }

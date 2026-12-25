@@ -14,6 +14,9 @@
             deployCode:"",
             kefuInfo:{},
             settingsTab:'profile',
+            ai:{enabled:false,images:false,base:'',model:'',count:0},
+            aiKey:'',aiBusy:false,aiLoaded:false,aiHasKey:false,
+            aiSaved:null,aiFile:null,aiError:'',
             totals:{},
             week:[],
             peak:1,
@@ -76,7 +79,42 @@
             ],
         },
 
+        computed:{
+            aiDirty(){
+                return !!(this.aiSaved && (this.aiKey || this.aiFile ||
+                    ['enabled','images','base','model'].some(k=>this.ai[k]!==this.aiSaved[k])));
+            }
+        },
         methods: {
+            openAISettings(){
+                this.settingsTab='ai';
+                if(!this.aiBusy && !this.aiDirty) this.requestAI(null);
+            },
+            saveAI(){
+                if(!this.aiLoaded || this.aiBusy) return;
+                const form=new FormData();
+                for(const field of ['base','model','enabled','images']) form.append(field,this.ai[field]);
+                form.append('key',this.aiKey);
+                const file=this.aiFile;
+                if(file) form.append('knowledge',file);
+                this.requestAI(form);
+            },
+            requestAI(form){
+                this.aiBusy=true;
+                this.aiError='';
+                $.ajax({url:'/ai/settings',type:form?'POST':'GET',headers:{token:localStorage.getItem('token')},
+                    data:form,processData:false,contentType:false,timeout:30000,
+                    success:r=>{
+                        if(r.code!==200 || !r.result){this.aiError=r.msg || '配置加载失败';return;}
+                        this.aiSaved=r.result;
+                        this.ai={...r.result};this.aiHasKey=r.has_key;this.aiLoaded=true;
+                        this.aiKey='';this.aiFile=null;this.$refs.knowledge.value='';
+                        if(form) this.$message.success('保存成功，自动接待已'+(r.result.enabled?'开启':'关闭'));
+                    },
+                    error:()=>{this.aiError='请求失败，暂时无法确认线上状态。请重新加载。';},
+                    complete:()=>{this.aiBusy=false;}
+                });
+            },
             //跳转
             openUrl(url){
                 //window.location.href=url;

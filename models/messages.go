@@ -11,6 +11,7 @@ import (
 
 const FAQReplyKeyPrefix = "faq-reply:"
 
+var ErrFAQPaused = errors.New("FAQ paused")
 var ErrMessageConflict = errors.New("client message id belongs to another conversation")
 var ErrFAQMessageConflict = errors.New("FAQ message key or conversation conflict")
 
@@ -94,6 +95,9 @@ func CreateFAQExchange(kefuID, visitorID, question, answer, clientID string) (ui
 	if !gorm.IsRecordNotFoundError(err) {
 		return 0, reply, false, err
 	}
+	if s := visitor.AIState(); s.Mode == "human" {
+		return 0, reply, false, ErrFAQPaused
+	}
 	message = Message{KefuId: kefuID, VisitorId: visitorID, Content: question, MesType: "visitor", Status: "unread", ClientMessageID: &clientID}
 	if err := tx.Create(&message).Error; err != nil {
 		if isDuplicateErr(err) {
@@ -123,10 +127,10 @@ func createMessage(kefuID, visitorID, content, mesType, autoReplyType string, vi
 	defer tx.Rollback()
 	// Serialize both directions before assigning message IDs and updating the preview.
 	var visitor Visitor
-	if err := tx.Set("gorm:query_option", "FOR UPDATE").Select("id,to_id").Where("visitor_id=?", visitorID).First(&visitor).Error; err != nil {
+	if err := tx.Set("gorm:query_option", "FOR UPDATE").Select("id,to_id,ai_mode,ai_reason,ai_until").Where("visitor_id=?", visitorID).First(&visitor).Error; err != nil {
 		return 0, false, err
 	}
-	if autoReplyType != "" && visitor.ToId != kefuID {
+	if autoReplyType != "" && (visitor.ToId != kefuID || AIEnabled() || visitor.AIState().Mode == "human") {
 		return 0, false, nil
 	}
 	if autoReplyType == "offline" {
@@ -160,6 +164,11 @@ func createMessage(kefuID, visitorID, content, mesType, autoReplyType string, vi
 			return 0, false, ErrMessageConflict
 		}
 		return existing.ID, false, nil
+	}
+	if mesType == "kefu" && (AIEnabled() || visitor.AIMode != "") && autoReplyType == "" {
+		if err := setState(tx, visitor, "manual", ""); err != nil {
+			return 0, false, err
+		}
 	}
 	if mesType == "kefu" {
 		if err := queueAppPush(tx, &msg); err != nil {

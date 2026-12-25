@@ -101,7 +101,7 @@ App 原有协议页品牌文案断言仍失败，本次未改协议；GoFly 全�
 
 `GOFLY_APP_PUSH_ENABLED=false` 默认关闭，不需要新增极光密钥；极光 AppKey/Master Secret 只由 App 后端保管。完成 App 后端配置与迁移后，把此开关设为 `true`，复用现有 `GOFLY_APP_API_BASE_URL`、`GOFLY_APP_ID`、`GOFLY_APP_INTEGRATION_KEY`。`docker-compose.yml` 已透传开关，环境示例保留关闭值。
 
-开启时，人工、关键词和离线自动回复统一在聊天消息保存事务中写入 MySQL `app_push_outbox`。只为 `app_visitor_mapping` 中属于当前 App 来源的访客入队；用户自己发送的消息、普通网页访客、重复客户端消息和未成功保存的回复不产生新推送。是否有在线 WebSocket 不影响入队，原有 WebSocket 收发照常。
+开启时，人工、AI、关键词和离线自动回复统一在聊天消息保存事务中写入 MySQL `app_push_outbox`。只为 `app_visitor_mapping` 中属于当前 App 来源的访客入队；用户自己发送的消息、普通网页访客、重复客户端消息和未成功保存的回复不产生新推送。是否有在线 WebSocket 不影响入队，原有 WebSocket 收发照常。
 
 服务启动时 `EnsureChatSchema` 幂等创建出站表。后台 worker 每 3 秒取最多 10 条，使用 30 秒租约防并发抢占，调用下面的内部接口：
 

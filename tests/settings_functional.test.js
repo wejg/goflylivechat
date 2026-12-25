@@ -10,7 +10,11 @@ function settings(action = "setting") {
     const requests = [], messages = [];
     const context = {
         ACTION: action,
-        Vue: function (options) { return Object.assign({}, options.data, options.methods); },
+        Vue: function (options) {
+            const app=Object.assign({}, options.data, options.methods);
+            Object.defineProperty(app,'aiDirty',{ get:options.computed.aiDirty });
+            return app;
+        },
         getBaseUrl: () => 'https://support.example',
         localStorage: { getItem: () => 'token' },
         window: { location: { origin: 'https://support.example' } },
@@ -145,4 +149,25 @@ test('overview separates team totals from seven daily agent counts including qui
     assert.equal(app.week.length,7);
     assert.equal(app.week[0].date,'12-15');
     assert.equal(app.week[6].count,0);
+});
+
+test('AI settings keep the saved state and current knowledge separate from a pending edit', () => {
+    const {app,requests}=settings();
+    app.$refs={knowledge:{value:''}};
+    app.openAISettings();
+    requests[0].success({code:200,result:{enabled:false,images:true,count:77,knowledge_title:'KB'}});
+    requests[0].complete();
+    assert.equal(app.aiDirty,false);
+    app.ai.enabled=true;
+    assert.equal(app.aiDirty,true);
+    assert.equal(app.aiSaved.enabled,false);
+    app.aiFile={name:'invalid.md'};
+    app.requestAI({});
+    requests[1].success({code:400,msg:'格式错误'});
+    requests[1].complete();
+    assert.equal(app.aiError,'格式错误');
+    assert.equal(app.aiSaved.knowledge_title,'KB');
+    assert.equal(app.aiSaved.count,77);
+    assert.equal(app.aiFile.name,'invalid.md');
+    assert.equal(app.aiSaved.enabled,false);
 });
