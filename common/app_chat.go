@@ -126,6 +126,8 @@ type AppSessionCheck struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+var ErrAppRejected = errors.New("App rejected request")
+
 func AppSourceRequest(ctx context.Context, path string, input, output interface{}) error {
 	if err := ValidateAppChatConfig(); err != nil {
 		return err
@@ -153,7 +155,10 @@ func AppSourceRequest(ctx context.Context, path string, input, output interface{
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return errors.New("App rejected request")
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 408 && resp.StatusCode != 429 {
+			return ErrAppRejected
+		}
+		return errors.New("App service unavailable")
 	}
 	limited, err := io.ReadAll(io.LimitReader(resp.Body, 32769))
 	if err != nil || len(limited) > 32768 {

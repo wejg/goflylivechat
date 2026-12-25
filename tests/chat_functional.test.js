@@ -1236,6 +1236,10 @@ test('manual reception belongs to the selected visitor, alerts never activate it
     assert.equal(app.manualActive,false);
     app.currentGuest='first';
     assert.equal(app.manualActive,true);
+    assert.equal(app.needsAttention('first'),false);
+    app.OnMessage({data:JSON.stringify({type:'aiState',data:{id:'first',state:{mode:'human',reason:'触发安全拦截，已转人工'}}})});
+    assert.equal(app.manualActive,true);
+    assert.equal(app.needsAttention('first'),true);
 });
 
 test('inline banner and custom avatar fallback handle connection recovery and non-public avatars cleanly',()=>{
@@ -1322,4 +1326,78 @@ test('formatSupportContent highlights App UI paths, structures numbered steps an
     const xss = helpers.formatSupportContent('1. 「<img src=x onerror=alert(1)>」\n<script>alert(2)</script>');
     assert.doesNotMatch(xss, /<script|<img/i);
     assert.match(xss, /&lt;script&gt;/);
+});
+
+test('a deferred visitor message cannot be acknowledged by a later agent reply',()=>{
+    const c=chat('agent');
+    c.app.msgList=[message(10)];
+    c.app.hasNewer=true;
+    c.app.listAtBottom=false;
+    c.app.messageContent='reply';
+    c.app.chatToUser();
+    const send=c.requests.find(r=>r.url==='/kefu/message');
+    c.app.OnMessage({data:JSON.stringify({type:'message',data:{message_id:501,id:'a',is_kefu:'no',content:'incoming'}})});
+    finish(c.requests.find(r=>r.url==='/message_unread'),{code:200,result:{counts:{a:1},total:1,last_message_id:501}});
+    finish(send,{code:200,result:{message_id:502}});
+    c.app.$refs.messageList={visibleID:()=>502};
+    c.app.readCurrentMessages();
+    const boundaries=()=>c.requests.filter(r=>r.url==='/message_status').map(r=>r.data.last_message_id);
+    assert.deepEqual(boundaries(),[]);
+    history(c.history(),[500,499,498]);
+    assert.deepEqual(ids(c.app),[498,499,500,502]);
+    assert.deepEqual(boundaries(),[500]);
+    c.app.getNewerMessages();
+    finish(c.history(),{code:200,result:{list:[{...message(501),mes_type:'visitor'},message(502)]}});
+    assert.deepEqual(ids(c.app),[498,499,500,501,502]);
+    assert.equal(boundaries().at(-1),502);
+});
+
+test('visitor history reconciles a lost response before or after the timeout by key',()=>{
+    for(const timeoutFirst of [true,false]){
+        const c=chat('visitor',{app:true});
+        c.app.sendDisabled=false;
+        c.app.messageContent='sent';
+        c.app.chatToUser();
+        const send=c.requests.at(-1);
+        if(timeoutFirst) fail(send);
+        c.app.messageContent='new draft';
+        c.app.OnOpen();
+        const row={...message(42),mes_type:'visitor',content:'sent',client_message_id:send.data.client_message_id};
+        finish(c.history(),{code:200,result:{list:[row,{...row,id:41,client_message_id:'other'}]}});
+        if(!timeoutFirst) fail(send);
+        assert.deepEqual(ids(c.app),[41,42]);
+        assert.equal(c.app.msgList.some(m=>m.failed || m.sending),false);
+        assert.equal(c.app.messageContent,'new draft');
+        assert.equal(c.app.sendDisabled,false);
+    }
+});
+
+test('App temporary validation failure leaves the chat open for reconnect',()=>{
+    const c=chat('visitor',{app:true});
+    c.app.OnClose();
+    const check=c.requests.at(-1);
+    assert.equal(check.url,'/visitor/session');
+    check.error({status:503});
+    check.complete();
+    assert.equal(c.app.sessionFailed,false);
+    c.app.OnOpen();
+    history(c.history(),[3,2]);
+    assert.deepEqual(ids(c.app),[2,3]);
+});
+
+test('delayed read retries stop on hide or switch and never advance to a new arrival',()=>{
+    for(const action of ['hide','switch','stay']){
+        const c=chat('agent');
+        c.app.msgList=[{id:10,is_kefu:false}];
+        c.app.markMessagesRead('a',10);
+        const request=c.requests.at(-1);
+        assert.equal(request.timeout,10000);
+        request.error({status:0});
+        c.app.msgList.push({id:11,is_kefu:false});
+        if(action==='hide') c.app.chatIsVisible=()=>false;
+        if(action==='switch') c.app.currentGuest='b';
+        c.runTimers();
+        const boundaries=c.requests.filter(r=>r.url==='/message_status').map(r=>r.data.last_message_id);
+        assert.deepEqual(boundaries,action==='stay' ? [10,10] : [10]);
+    }
 });

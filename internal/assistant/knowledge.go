@@ -84,7 +84,15 @@ func terms(s string) []bigram {
 	return out
 }
 
+var accessMention = regexp.MustCompile(`(?i)翻墙|油管|youtube|谷歌搜索|google搜索|推特|twitter`)
+
 func Search(entries []indexedEntry, question, history string) []Entry {
+	if accessQuestion.MatchString(punctuation.ReplaceAllString(question, "")) || accessMention.MatchString(question) {
+		question += " 访问境外受限网站"
+		if strings.Contains(question, "油管") {
+			question += " YouTube"
+		}
+	}
 	weights := map[bigram]int{}
 	for _, term := range terms(history) {
 		weights[term] = 1

@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jinzhu/gorm"
 	"goflylivechat/common"
+	"goflylivechat/middleware"
 	"goflylivechat/models"
 	"goflylivechat/ws"
 )
@@ -52,7 +54,7 @@ func PostAppSession(c *gin.Context) {
 	}
 	visitor, token, session, err := models.CreateAppVisitorSession(c.Request.Context(), input.Ticket, c.ClientIP())
 	if err != nil {
-		c.JSON(401, gin.H{"code": 401, "msg": "客服入口已失效，请重新进入"})
+		middleware.AppSessionFailure(c, err)
 		return
 	}
 	// Rotate this browser's previous cookie only; other devices keep their own session.
@@ -76,10 +78,15 @@ func GetAppSession(c *gin.Context) {
 	}
 	s, err := models.CurrentAppVisitor(c.Request)
 	if err != nil {
-		c.JSON(401, gin.H{"code": 401, "msg": "请重新进入客服"})
+		middleware.AppSessionFailure(c, err)
 		return
 	}
-	appSessionResponse(c, models.FindVisitorByVistorId(s.VisitorID), s)
+	var visitor models.Visitor
+	if err := models.DB.Where("visitor_id=?", s.VisitorID).First(&visitor).Error; err != nil && !gorm.IsRecordNotFoundError(err) {
+		middleware.AppSessionFailure(c, err)
+		return
+	}
+	appSessionResponse(c, visitor, s)
 }
 func DeleteAppSession(c *gin.Context) {
 	if !appSessionEnabled(c) {

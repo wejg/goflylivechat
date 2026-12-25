@@ -432,7 +432,9 @@ func GetMessagespages(c *gin.Context) {
 		if agent == "" && item.AutoReplyType == "ai" {
 			item.AutoReplyType = ""
 		}
-		if agent == "" || item.MesType != "kefu" || item.KefuId != agent {
+		ownReply := agent != "" && item.MesType == "kefu" && item.KefuId == agent
+		ownQuestion := item.MesType == "visitor" && c.GetString("visitor_id") == item.VisitorId
+		if !ownReply && !ownQuestion {
 			item.ClientMessageID = nil
 		}
 	}

@@ -211,10 +211,7 @@ new Vue({
             this.loadFailed=false;
             this.socketClosed=false;
             if(!this.visitor || !this.visitor.visitor_id){
-                if(APP_CHAT_ENABLED && typeof fetch==='function'){
-                    window.chatSession=fetch('/visitor/session',{method:'GET',credentials:'same-origin'})
-                        .then(r=>r.ok ? r.json() : {code:r.status}).catch(()=>({code:0}));
-                }
+                if(APP_CHAT_ENABLED) window.chatSession=window.requestChatSession();
                 this.getUserInfo();
                 return;
             }
@@ -461,7 +458,7 @@ new Vue({
             if(item.faqId) data.faq_id=item.faqId;
             $.ajax({url:'/2/message',type:'post',timeout:15000,data,headers:{token:this.visitor.token||''},
                 success:res=>{
-                    if(item.visitor_id!==this.visitor.visitor_id) return;
+                    if(item.visitor_id!==this.visitor.visitor_id || item.id) return;
                     if(res.code!==200 || !res.result || !res.result.message_id){
                         item.error=res.msg || '发送失败';
                         this.showWarning({message:item.error,type:'error'});return;
@@ -484,11 +481,11 @@ new Vue({
                         },850);
                     }
                 },
-                error:()=>{if(item.visitor_id===this.visitor.visitor_id){item.error='发送失败，请重试';this.showWarning({message:item.error,type:'error'});}},
+                error:()=>{if(!item.id && item.visitor_id===this.visitor.visitor_id){item.error='发送失败，请重试';this.showWarning({message:item.error,type:'error'});}},
                 complete:()=>{
                     if(item.visitor_id!==this.visitor.visitor_id) return;
                     this.sendDisabled=this.sessionFailed;
-                    if(!sent){item.sending=false;item.failed=true;this.sortMessages();}
+                    if(!sent && !item.id){item.sending=false;item.failed=true;this.sortMessages();}
                 }
             });
             return true;
@@ -529,6 +526,7 @@ new Vue({
                     this.chatTitle='连接失败，请返回后重试';
                     return;
                 }
+                window.requestChatSession=null;
                 this.visitor=res.result;
                 if(typeof res.support_platform==='string') this.supportPlatform=res.support_platform;
                 KEFU_ID=this.visitor.to_id;
@@ -607,6 +605,16 @@ new Vue({
                         }
                         this._historyThrough=res.result.list[0]?.id || 0;
                         this.loadFailed=false;
+                    }
+                    for(const row of res.result.list){
+                        if(row.mes_type!=='visitor' || !row.client_message_id) continue;
+                        const item=this.msgList.find(m=>(m.failed || m.sending) && m.visitor_id===row.visitor_id && m.client_message_id===row.client_message_id);
+                        if(!item) continue;
+                        item.id=row.id;
+                        item.time=row.create_time;
+                        item.sending=item.failed=false;
+                        item.error='';
+                        if(!item.attachment && !item.faqId && this.messageContent===item.rawContent) this.messageContent='';
                     }
                     this.mergeHistory(page,res.result.list);
                 },
@@ -861,7 +869,7 @@ new Vue({
     created: function () {
         if(APP_CHAT_ENABLED){
             $(document).on("ajaxError.chatVisitor",(event,xhr)=>{
-                if(xhr.status===401 || xhr.status===403){this.sessionExpired();}
+                if(xhr.status===401){this.sessionExpired();}
             });
         }
         this.initCss();

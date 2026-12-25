@@ -232,7 +232,7 @@ func MarkVisitorMessageRead(c *gin.Context) {
 		return
 	}
 	if changed && c.GetString("kefu_name") != "" {
-		ws.NotifyRead(c.GetString("kefu_name"))
+		ws.NotifyRead()
 	}
 	c.JSON(200, gin.H{"code": 200, "msg": "ok", "result": gin.H{"changed": changed}})
 }
@@ -278,7 +278,7 @@ func MarkKefuMessagesRead(c *gin.Context) {
 		c.JSON(200, gin.H{"code": 500, "msg": "更新已读消息失败"})
 		return
 	}
-	ws.NotifyRead(kefuName)
+	ws.NotifyRead()
 	c.JSON(200, gin.H{"code": 200, "msg": "ok"})
 }
 

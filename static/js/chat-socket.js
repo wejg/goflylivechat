@@ -14,19 +14,27 @@ class ChatSocket {
         if (this.closed || this.socket) return;
         clearTimeout(this.retry);
         const socket = this.socket = new WebSocket(this.url);
-        this.deadline = setTimeout(() => {
-            if (socket === this.socket && socket.readyState === WebSocket.CONNECTING) socket.close();
-        }, 10000);
+        const watch = ms => {
+            clearTimeout(this.deadline);
+            this.deadline = setTimeout(() => {
+                if (socket !== this.socket) return;
+                // A blackholed connection may never finish the close handshake.
+                disconnected({code:1006});
+                socket.close();
+            }, ms);
+        };
         socket.onopen = event => {
             if (socket !== this.socket) return;
-            clearTimeout(this.deadline);
+            watch(55000);
             this.delay = 1000;
             this.onopen?.(event);
         };
         socket.onmessage = event => {
-            if (socket === this.socket) this.onmessage?.(event);
+            if (socket !== this.socket) return;
+            watch(55000);
+            this.onmessage?.(event);
         };
-        socket.onclose = event => {
+        const disconnected = event => {
             if (socket !== this.socket) return;
             clearTimeout(this.deadline);
             this.socket = null;
@@ -35,6 +43,8 @@ class ChatSocket {
             this.onconnecting?.(event);
             this.onclose?.(event);
         };
+        socket.onclose = disconnected;
+        watch(10000);
     }
 
     send(data) {

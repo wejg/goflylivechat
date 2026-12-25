@@ -48,15 +48,17 @@ test('focus and scheduled retry share one connection and use the refreshed URL',
     const {chat,sockets,timers,runTimers}=setup();
     sockets[0].open();
     sockets[0].close();
+    const staleRetry=[...timers.values()][0].fn;
     chat.url='renewed';
     chat.connect();
     chat.connect();
     sockets[1].open();
-    runTimers();
+    staleRetry();
     assert.equal(sockets.length,2);
     assert.equal(sockets[1].url,'renewed');
-    assert.equal(timers.size,0);
+    assert.equal(timers.size,1);
     chat.close();
+    assert.equal(timers.size,0);
 });
 
 test('handshake timeout retries once, permanent session failure stops all timers',()=>{
@@ -68,4 +70,24 @@ test('handshake timeout retries once, permanent session failure stops all timers
     chat.onclose=()=>chat.close();
     sockets[1].close();
     assert.equal(timers.size,0);
+});
+
+test('silent open socket reconnects even when the close handshake stalls',()=>{
+    const {chat,sockets,timers,runTimers}=setup();
+    const old=sockets[0];
+    old.open();
+    const initial=[...timers.keys()][0];
+    old.onmessage({data:'{"type":"pong"}'});
+    assert.equal(timers.has(initial),false);
+    assert.ok([...timers.values()][0].ms>20000);
+    old.close=()=>{};
+    runTimers();
+    assert.equal(chat.readyState,3);
+    runTimers();
+    assert.equal(sockets.length,2);
+    sockets[1].open();
+    old.onclose({});
+    assert.equal(chat.readyState,1);
+    assert.equal(timers.size,1);
+    chat.close();
 });

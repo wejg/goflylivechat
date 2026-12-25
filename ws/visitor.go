@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/gin-gonic/gin"
 	"goflylivechat/common"
+	"goflylivechat/middleware"
 	"goflylivechat/models"
 	"hash/maphash"
 	"log"
@@ -77,7 +78,7 @@ func NewVisitorServer(c *gin.Context) {
 		var err error
 		appSession, err = models.CurrentAppVisitor(c.Request)
 		if err != nil {
-			c.JSON(401, gin.H{"code": 401, "msg": "客服会话无效"})
+			middleware.AppSessionFailure(c, err)
 			return
 		}
 		if visitorID != "" && visitorID != appSession.VisitorID {

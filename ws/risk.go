@@ -76,6 +76,11 @@ func scanRisk(id string, cfg *assistant.Config, active func() bool, classify fun
 		if !advanced {
 			continue
 		}
+		if flags&assistant.RiskHardStop != 0 {
+			_ = models.LockManual(id, "对话触发安全风险，已转人工")
+			PublishAIState(id)
+			return
+		}
 	}
 }
 

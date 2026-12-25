@@ -20,6 +20,16 @@ type migration struct {
 func migrations() []migration {
 	return []migration{
 		{
+			name:    "客服排障摘要",
+			applied: func() bool { return hasTable("ai_support_summary") },
+			stmt:    "CREATE TABLE ai_support_summary (visitor_id varchar(100) NOT NULL PRIMARY KEY, cursor_id bigint unsigned NOT NULL DEFAULT 0, summary text NOT NULL, retry_at bigint NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		},
+		{
+			name:    "客服排障摘要重试限制",
+			applied: func() bool { return hasColumn("ai_support_summary", "failures") },
+			stmt:    "ALTER TABLE ai_support_summary ADD failures int unsigned NOT NULL DEFAULT 0, ADD failed_through bigint unsigned NOT NULL DEFAULT 0",
+		},
+		{
 			name:    "图片上传时的自动识别权限",
 			applied: func() bool { return !hasTable("private_upload") || hasColumn("private_upload", "ai_allowed") },
 			stmt:    "ALTER TABLE private_upload ADD ai_allowed boolean NOT NULL DEFAULT 0",

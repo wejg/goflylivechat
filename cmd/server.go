@@ -105,7 +105,7 @@ func run() {
 
 	background, stop := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
-	for _, run := range []func(context.Context){models.RunAppPush, ws.RunMaintenance, ws.RunRiskMaintenance} {
+	for _, run := range []func(context.Context){models.RunAppPush, ws.RunMaintenance, ws.RunRiskMaintenance, ws.RunSummaryMaintenance} {
 		workers.Add(1)
 		go func(task func(context.Context)) { defer workers.Done(); task(background) }(run)
 	}

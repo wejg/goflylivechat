@@ -89,13 +89,13 @@ func TestRiskScanBackfillAndResume(t *testing.T) {
 			return 0, false
 		}
 		if strings.Contains(string(data), "旧风险") {
-			return 1, true
+			return assistant.RiskFraud, true
 		}
 		return 0, true
 	}
 	scanRisk(id, cfg, func() bool { return true }, classify)
 	state, err := models.LoadRisk(id)
-	if err != nil || state.CursorID == 0 || state.CursorID >= last || state.Flags != 1 {
+	if err != nil || state.CursorID == 0 || state.CursorID >= last || state.Flags != assistant.RiskFraud {
 		t.Fatal("first batch", state, err)
 	}
 	if _, complete := models.PeekRisk(id, last); complete {
@@ -111,7 +111,7 @@ func TestRiskScanBackfillAndResume(t *testing.T) {
 	}
 	scanRisk(id, cfg, func() bool { return true }, func(parts []any) (uint, bool) { return 0, true })
 	state, err = models.LoadRisk(id)
-	if err != nil || state.CursorID != last || state.Flags != (1|assistant.RiskUnknown) {
+	if err != nil || state.CursorID != last || state.Flags != (assistant.RiskFraud|assistant.RiskUnknown) {
 		t.Fatal("resume", state, err)
 	}
 	if _, complete := models.PeekRisk(id, last); complete || state.Failures != 0 {
@@ -122,5 +122,21 @@ func TestRiskScanBackfillAndResume(t *testing.T) {
 	}
 	if _, complete := models.PeekRisk("other", last); complete {
 		t.Fatal("cross visitor")
+	}
+	// Politics risk must immediately lock the conversation to manual mode.
+	m := models.Message{VisitorId: id, KefuId: "test", MesType: "visitor", Content: "新敏感话题", Status: "unread"}
+	if err := models.DB.Create(&m).Error; err != nil {
+		t.Fatal(err)
+	}
+	scanRisk(id, cfg, func() bool { return true }, func(parts []any) (uint, bool) { return assistant.RiskPolitics, true })
+	locked := models.FindVisitorByVistorId(id).AIState()
+	if locked.Mode != "human" || locked.Reason == "" {
+		t.Fatalf("politics risk did not lock visitor to manual: %+v", locked)
+	}
+	if err := models.SetManual(id, false); err != nil {
+		t.Fatal(err)
+	}
+	if flags, _ := models.PeekRisk(id, m.ID); flags&assistant.RiskHardStop != 0 {
+		t.Fatalf("resuming AI did not clear hard-stop risk flags: %d", flags)
 	}
 }

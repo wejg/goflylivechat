@@ -21,16 +21,20 @@
                 if (new URLSearchParams(location.hash.slice(1)).get('ticket')) location.reload();
             });
             if (!APP_CHAT_ENABLED) return;
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 12000);
-            window.chatSession = fetch('/visitor/session', {
-                method: ticket ? 'POST' : 'GET',
-                credentials: 'same-origin',
-                headers: {'Content-Type':'application/json'},
-                body: ticket ? JSON.stringify({ticket}) : undefined,
-                signal: controller.signal
-            }).then(response => response.ok ? response.json() : {code:response.status})
-              .catch(() => ({code:0})).finally(() => clearTimeout(timeout));
+            // Retry the same exchange. A previous account's cookie may still be present.
+            window.requestChatSession = function () {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 12000);
+                return fetch('/visitor/session', {
+                    method: ticket ? 'POST' : 'GET',
+                    credentials: 'same-origin',
+                    headers: {'Content-Type':'application/json'},
+                    body: ticket ? JSON.stringify({ticket}) : undefined,
+                    signal: controller.signal
+                }).then(response => response.ok ? response.json() : {code:response.status})
+                  .catch(() => ({code:0})).finally(() => clearTimeout(timeout));
+            };
+            window.chatSession = window.requestChatSession();
         })();
         var FAQ_QUESTIONS={{.FAQQuestions}};
         var REFER='{{.Refer}}';
@@ -45,9 +49,9 @@
     <script defer src="/static/cdn/vue/2.6.11/vue.min.js"></script>
     <script defer src="/static/cdn/jquery/3.6.0/jquery.min.js"></script>
     <script defer src="/static/js/functions.js?v=20261225"></script>
-    <script defer src="/static/js/chat-socket.js?v=1"></script>
+    <script defer src="/static/js/chat-socket.js?v=2"></script>
     <script defer src="/static/js/chat-window.js?v=9"></script>
-    <script defer src="/static/js/visitor-chat.js?v=5"></script>
+    <script defer src="/static/js/visitor-chat.js?v=6"></script>
 </head>
 <body class="visitorBody support-chat">
 <div class="support-loading" role="status" id="chat-loading">正在连接客服…</div>

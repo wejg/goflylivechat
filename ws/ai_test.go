@@ -151,3 +151,19 @@ func TestReviewHistoryRollsForwardWithoutDeletingMessages(t *testing.T) {
 		t.Fatal("missing trigger accepted")
 	}
 }
+
+func TestCountRecentRedirects(t *testing.T) {
+	list := []models.Message{
+		{Model: models.Model{ID: 15}, MesType: "visitor", Content: "今天天气"},
+		{Model: models.Model{ID: 14}, MesType: "kefu", AutoReplyType: "ai", Content: assistant.RedirectText},
+		{Model: models.Model{ID: 13}, MesType: "kefu", AutoReplyType: "", Content: assistant.RedirectText},
+		{Model: models.Model{ID: 12}, MesType: "kefu", AutoReplyType: "ai", Content: "请检查网络"},
+		{Model: models.Model{ID: 10}, MesType: "kefu", AutoReplyType: "ai", Content: assistant.RedirectText},
+	}
+	if got := countRecentRedirects(list, 10); got != 1 {
+		t.Fatalf("expected 1 redirect after id 10, got %d", got)
+	}
+	if got := countRecentRedirects(list, 0); got != 2 {
+		t.Fatalf("expected 2 redirects after id 0, got %d", got)
+	}
+}

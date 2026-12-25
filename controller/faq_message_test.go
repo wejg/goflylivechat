@@ -97,6 +97,9 @@ func TestAppFAQPersistsQuestionAndPlatformReplyOnce(t *testing.T) {
 		t.Fatalf("FAQ history did not contain exactly two messages: %s", w.Body.String())
 	}
 	reply, question := history.Result.List[0], history.Result.List[1]
+	if question.ClientMessageID == nil || *question.ClientMessageID != key || reply.ClientMessageID != nil {
+		t.Fatal("visitor history must only include the visitor's own receipt")
+	}
 	if question.ID != questionID || question.MesType != "visitor" || question.Content != "会员如何续费？" || reply.ID != replyID || reply.MesType != "kefu" || reply.AutoReplyType != "faq" || !strings.Contains(reply.Content, "Apple") {
 		t.Fatalf("FAQ history lost its question or reply: %+v", history.Result.List)
 	}

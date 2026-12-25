@@ -32,7 +32,16 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 	})
 	var mu sync.Mutex
 	consumed := map[string]bool{}
+	var outage atomic.Bool
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if outage.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		if r.URL.Path == "/api/internal/support/sessions/check" {
+			json.NewEncoder(w).Encode(map[string]any{"code": "ok", "data": common.AppSessionCheck{Active: true, ExpiresAt: time.Now().Add(time.Hour)}})
+			return
+		}
 		var body struct {
 			Ticket string `json:"ticket"`
 		}
@@ -122,6 +131,17 @@ func TestAppCookieExchangeRotationAndLogoutIsolation(t *testing.T) {
 	}
 	if w = request("GET", "", cookie, ""); w.Code != 200 {
 		t.Fatal("restore failed", w.Body.String())
+	}
+	if err := models.DB.Model(&models.AppVisitorSession{}).Where("hash=?", models.AppSessionHash(cookie.Value)).Update("verified_until", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	outage.Store(true)
+	if request("GET", "", cookie, "").Code != 503 || request("POST", body, nil, "http://chat.local").Code != 503 {
+		t.Fatal("source outage should block access without expiring the session")
+	}
+	outage.Store(false)
+	if request("GET", "", cookie, "").Code != 200 {
+		t.Fatal("session did not recover after source outage")
 	}
 	android := request("POST", `{"ticket":"Android`+tools.Uuid()+`"}`, nil, "http://chat.local")
 	if checkPlatform(android, "android") != visitorID {

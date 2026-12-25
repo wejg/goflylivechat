@@ -12,6 +12,14 @@ func appAuthFailure(c *gin.Context, code int) {
 	c.JSON(code, gin.H{"code": code, "msg": "客服会话无效或已过期，请重新进入"})
 	c.Abort()
 }
+func AppSessionFailure(c *gin.Context, err error) {
+	if err == models.ErrAppSession {
+		appAuthFailure(c, 401)
+		return
+	}
+	c.AbortWithStatusJSON(503, gin.H{"code": 503, "msg": "暂时无法验证客服会话，请稍后重试"})
+}
+
 func appVisitorIdentity(c *gin.Context) bool {
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !common.AppSameOrigin(c.Request) {
 		appAuthFailure(c, 403)
@@ -19,7 +27,7 @@ func appVisitorIdentity(c *gin.Context) bool {
 	}
 	s, err := models.CurrentAppVisitor(c.Request)
 	if err != nil {
-		appAuthFailure(c, 401)
+		AppSessionFailure(c, err)
 		return false
 	}
 	// Check every alias/value: handlers historically read different parameter names.
@@ -86,14 +94,15 @@ func AttachmentActor(c *gin.Context) {
 		return
 	}
 	visitorOK := false
-	if session, err := models.CurrentAppVisitor(c.Request); err == nil {
+	session, err := models.CurrentAppVisitor(c.Request)
+	if err == nil {
 		c.Set("visitor_id", session.VisitorID)
 		c.Set("app_session_hash", session.Hash)
 		visitorOK = true
 	}
 	agentOK := agentIdentity(c)
 	if !visitorOK && !agentOK {
-		appAuthFailure(c, 401)
+		AppSessionFailure(c, err)
 		return
 	}
 	c.Next()

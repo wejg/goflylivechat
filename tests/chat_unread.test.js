@@ -20,7 +20,7 @@ function chat(server = { messages: [], nextId: 1 }) {
         requests.push(request);
         if (request.url === '/message_unread') {
             request.reply = { code: 200, result: summary() };
-            if (!server.deferUnread) { request.success(request.reply); request.complete(); }
+            if (!server.deferUnread) { request.success(request.reply); request.complete?.(); }
         }
         if (request.url === '/message_status') {
             if (server.failRead) return request.success({ code: 500, msg: 'test database write failed' });
@@ -40,14 +40,14 @@ function chat(server = { messages: [], nextId: 1 }) {
     function finishReadAll(request) {
         if (server.failRead) {
             request.success({ code: 500, msg: 'test database write failed' });
-            request.complete();
+            request.complete?.();
             return;
         }
         for (const message of server.messages) {
             if (message.mes_type === 'visitor' && message.id <= request.data.last_message_id) message.status = 'read';
         }
         request.success({ code: 200 });
-        request.complete();
+        request.complete?.();
     }
     const context = vm.createContext({
         ChatWindow: require('../static/js/chat-window.js'),
@@ -57,6 +57,7 @@ function chat(server = { messages: [], nextId: 1 }) {
         replaceContent: value => value,
         window: { location: { origin: 'http://localhost' }, parent: { postMessage: value => notifications.push(value) } },
         document: { hidden: false },
+        setTimeout: fn => fn(),
         $: { ajax },
     });
     vm.runInContext(script, context);
@@ -126,7 +127,11 @@ test('one click preserves unread counts after a server or network failure', () =
     c.server.deferReadAll = true;
     c.app.markAllMessagesRead();
     const request = c.requests.findLast(request => request.url === '/message_read_all');
-    request.error(); request.complete();
+    for(let attempt=0;attempt<3;attempt++) {
+        const pending=c.requests.at(-1);
+        assert.equal(pending.timeout,10000);
+        pending.error({status:0});
+    }
     assert.equal(c.count(), 1);
     assert.equal(c.app.markingAllRead, false);
 });
@@ -190,6 +195,7 @@ test('failed read acknowledgement preserves the badge', () => {
     assert.equal(c.count(), 1);
     assert.equal(c.server.messages[0].status, 'unread');
     assert.equal(c.errors.length > 0, true);
+    assert.equal(c.requests.filter(r=>r.url==='/message_status').length,3);
 });
 
 test('the selected conversation controls read state while visitor details are loading', () => {
@@ -287,4 +293,20 @@ test('team read refreshes badges without clearing later visitor messages', () =>
     b.app.OnMessage({data: JSON.stringify({type: 'teamRead'})});
     assert.equal(b.count(), 0);
     assert.equal(b.count('offline'), 1);
+});
+
+test('retry keeps the original read-all boundary while new messages arrive',()=>{
+    const c=chat();
+    c.receive();
+    c.server.deferReadAll=true;
+    c.app.markAllMessagesRead();
+    const first=c.requests.at(-1);
+    c.receive();
+    first.success({code:500});
+    const retry=c.requests.at(-1);
+    assert.notEqual(first,retry);
+    assert.equal(retry.data.last_message_id,1);
+    c.finishReadAll(retry);
+    assert.equal(c.count(),1);
+    assert.equal(c.app.markingAllRead,false);
 });

@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="/static/css/ui-system.css?v=2">
     <script src="/static/js/functions.js"></script>
     <script src="/static/js/agent-session.js?v=1"></script>
-    <script src="/static/js/chat-socket.js?v=1"></script>
+    <script src="/static/js/chat-socket.js?v=2"></script>
     <script src="/static/js/chat-window.js?v=9"></script>
     <link rel="stylesheet" href="/static/css/chat-window.css?v=2">
     <link rel="stylesheet" href="/static/css/icon/iconfont.css?v=fgjlgfda"/>
@@ -463,7 +463,7 @@
         methods: {
             needsAttention(id){
                 const s=this.aiStates[id];
-                return s && s.mode==='notice';
+                return !!s && (s.mode==='notice' || (s.mode==='human' && !!s.reason));
             },
             loadAIStates(){
                 const version=this._aiVersion || 0;
@@ -929,53 +929,49 @@
             markAllMessagesRead(){
                 if(this.markingAllRead || !this.unreadLastMessageId){ return; }
                 this.markingAllRead=true;
+                this.postRead({last_message_id:this.unreadLastMessageId});
+            },
+            postRead(data,attempt=0){
+                const visitor=data.visitor_id, all=!visitor;
+                const done=()=>{if(all) this.markingAllRead=false;};
+                const failed=(retry,msg)=>{
+                    if(retry && attempt<2){
+                        setTimeout(()=>{
+                            if(this._isDestroyed) return;
+                            if(!all && (visitor!==this.currentGuest || !this.chatIsVisible() || data.last_message_id<=this.readThrough)) return;
+                            this.postRead(data,attempt+1);
+                        },250*(attempt+1));
+                        return;
+                    }
+                    done();
+                    this.$message({message:msg || "更新已读消息失败，请重试",type:'error'});
+                };
                 $.ajax({
-                    type:"post",
-                    url:"/message_read_all",
-                    data:{last_message_id:this.unreadLastMessageId},
-                    headers:{"token":localStorage.getItem("token")},
-                    success:(res)=>{
-                        if(res.code!=200){
-                            this.$message({message:res.msg,type:'error'});
-                            return;
+                    type:"post",timeout:10000,
+                    url:all ? "/message_read_all" : "/message_status",
+                    data,headers:{"token":localStorage.getItem("token")},
+                    success:res=>{
+                        if(!res || res.code!=200){failed(!res || res.code>=500,res?.msg);return;}
+                        done();
+                        if(visitor===this.currentGuest) this.readThrough=Math.max(this.readThrough,data.last_message_id);
+                        if(all || !res.result || res.result.changed!==false || this.unreadVisitors[visitor]){
+                            this.getUnreadMessages(true);
                         }
-                        this.getUnreadMessages(true);
                     },
-                    error:()=>this.$message({message:"更新已读消息失败，请重试",type:'error'}),
-                    complete:()=>{this.markingAllRead=false;}
+                    error:xhr=>failed(!xhr?.status || xhr.status>=500)
                 });
             },
             chatIsVisible(){
                 return !document.hidden && (!window.frameElement || window.frameElement.style.display!="none");
             },
-            markMessagesRead(visitorId,lastMessageId,attempt=0){
-                if(!lastMessageId || visitorId!=this.currentGuest || !this.chatIsVisible()) return;
+            markMessagesRead(visitorId,lastMessageId){
+                if(this._awaitingLatest || !lastMessageId || visitorId!=this.currentGuest || !this.chatIsVisible()) return;
+                // A local send can be confirmed ahead of a deferred incoming message.
+                if(this.hasNewer) lastMessageId=Math.min(lastMessageId,this.newerCursor || 0);
                 if(lastMessageId<=this.readThrough) return;
                 const incoming=this.msgList.some(m=>m.id>this.readThrough && m.id<=lastMessageId && !m.is_kefu && m.status!=="read");
                 if(!incoming && !this.unreadVisitors[visitorId] && (this.readThrough || !this.showLoadMore)) return;
-                $.ajax({
-                    type:"post",
-                    url:"/message_status",
-                    data:{visitor_id:visitorId,last_message_id:lastMessageId},
-                    headers:{"token":localStorage.getItem("token")},
-                    success:(res)=>{
-                        if(res.code!=200){
-                            this.$message({message:res.msg,type:'error'});
-                            return;
-                        }
-                        if(visitorId===this.currentGuest) this.readThrough=Math.max(this.readThrough,lastMessageId);
-                        if(!res.result || res.result.changed!==false || this.unreadVisitors[visitorId]){
-                            this.getUnreadMessages(true);
-                        }
-                    },
-                    error:()=>{
-                        if(attempt<2){
-                            setTimeout(()=>this.markMessagesRead(visitorId,lastMessageId,attempt+1),250*(attempt+1));
-                            return;
-                        }
-                        this.$message({message:"更新已读消息失败，请重试",type:'error'});
-                    }
-                });
+                this.postRead({visitor_id:visitorId,last_message_id:lastMessageId});
             },
             readCurrentMessages(){
                 const list=this.$refs && this.$refs.messageList;
@@ -1002,11 +998,13 @@
                 const visitorId=this.currentGuest;
                 const page=this.historyPage(visitorId,direction);
                 const {params}=page;
+                if(page.latest) this._awaitingLatest=true;
                 $.ajax({
                     url:"/2/messagesPages",
                     type:"get",timeout:15000,
                     error:()=>{
                         if(request===this.historyRequest && visitorId===this.currentGuest){
+                            if(page.latest) this.showLoadMore=true;
                             this.$message({message:"聊天记录加载失败，请重试",type:"error"});
                         }
                     },
@@ -1015,6 +1013,7 @@
                     success:res=>{
                         if(request!=this.historyRequest || this.currentGuest!=visitorId) return;
                         if(res.code!=200){
+                            if(page.latest) this.showLoadMore=true;
                             this.$message({message:res.msg || "聊天记录加载失败，请重试",type:"error"});
                             return;
                         }
@@ -1024,6 +1023,7 @@
                             }
                         }
                         this.mergeHistory(page,res.result.list);
+                        if(page.latest) this._awaitingLatest=false;
                         this.readCurrentMessages();
                     },
                     complete:()=>{

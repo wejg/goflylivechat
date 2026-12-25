@@ -192,6 +192,19 @@ func prepareAI(cfg *assistant.Config, list []models.Message) ([]assistant.Turn, 
 
 var aiSlots = make(chan struct{}, 12)
 
+func countRecentRedirects(list []models.Message, afterID uint) int {
+	count := 0
+	for _, m := range list {
+		if m.ID <= afterID {
+			continue
+		}
+		if m.MesType == "kefu" && m.AutoReplyType == "ai" && m.Content == assistant.RedirectText {
+			count++
+		}
+	}
+	return count
+}
+
 func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 	id := v.VisitorId
 	time.Sleep(350 * time.Millisecond)
@@ -199,7 +212,8 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 	if !ok {
 		return
 	}
-	if !models.FindVisitorByVistorId(id).CanReply(mid) {
+	currentVisitor := models.FindVisitorByVistorId(id)
+	if !currentVisitor.CanReply(mid) {
 		PublishAIState(id)
 		return
 	}
@@ -209,16 +223,23 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 			return
 		}
 	}
+	if flags, _ := models.PeekRisk(id, mid); flags&assistant.RiskHardStop != 0 {
+		_ = models.LockManual(id, "历史对话触发安全风险，已转人工")
+		PublishAIState(id)
+		return
+	}
 	ScheduleRisk(id, cfg)
+	ScheduleSummary(id, cfg)
 	var d assistant.Decision
 	var reason string
 	select {
 	case aiSlots <- struct{}{}:
 		defer func() { <-aiSlots }()
 		turns, refs, why := prepareAI(cfg, list)
+		summary := models.GetSupportSummary(id, mid)
 		reason = why
 		if reason == "" {
-			d, reason = cfg.Ask(turns, refs, func() bool {
+			d, reason = cfg.AskWithSummary(turns, refs, summary, func() bool {
 				if models.AI() != cfg {
 					return false
 				}
@@ -229,6 +250,14 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 				_, latest := models.AIHistory(id, mid)
 				return latest
 			})
+			if reason == "" && d.Action == "redirect" {
+				if d.Lock {
+					reason = "触发安全拦截，已转人工"
+				} else if countRecentRedirects(list, currentVisitor.AIAfterID) >= 1 {
+					d.Lock = true
+					reason = "多次无关或试探提问，已转人工"
+				}
+			}
 			if reason == "" && d.Reply != "" && d.Action != "redirect" && d.Action != "name" {
 				current := func() bool {
 					if models.AI() != cfg || !models.FindVisitorByVistorId(id).CanReply(mid) {
@@ -243,21 +272,22 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 				history, ok := reviewHistory(id, mid, cfg.Images)
 				flags, complete := models.PeekRisk(id, mid)
 				if !ok || !cfg.Review(d.Reply, history, flags, complete) {
-					d.Reply = "这边暂时无法回答这个问题，您可以继续咨询隈影的使用问题。"
-					reason = "回复审核未通过或不可用"
+					d.Reply = "很抱歉，刚才没能给您有效的答复，我会请人工客服继续跟进。"
+					d.Lock = true
+					reason = "回复审核未通过，已转人工"
 				}
 			}
 		}
 	default:
 		reason = "回复服务繁忙"
 	}
-	if reason != "" && reason != "回复审核未通过或不可用" {
-		d.Reply = "刚才没处理成功，麻烦稍后再发一次。"
+	if reason != "" && reason != "回复审核未通过，已转人工" && !d.Lock {
+		d.Reply = "很抱歉，刚才没能顺利回复您。方便的话，麻烦您稍后再发一次，谢谢您的耐心。"
 		switch {
 		case reason == "缺少知识库依据" || reason == "答复需审核":
-			d.Reply = "这个还得核实一下，暂时没法给您准信。"
+			d.Reply = "很抱歉，这一点还需要核实，暂时没法给您一个准确的答复。谢谢您的理解。"
 		case reason == "附件需人工查看":
-			d.Reply = "这个附件暂时打不开，能打字说一下吗？"
+			d.Reply = "很抱歉，我这边暂时看不到附件内容。方便的话，麻烦您用文字简单说一下遇到的问题，我再帮您看看。"
 		}
 	}
 	if reason == "" && (d.Action == "agent" || d.Action == "human" || assistant.Special(list[0].Content)) {

@@ -153,11 +153,11 @@ type AIState struct {
 func (v Visitor) AIState() AIState {
 	switch v.AIMode {
 	case "manual", "handling":
-		return AIState{Mode: "human"}
+		return AIState{Mode: "human", Reason: v.AIReason}
 	case "human":
 		// Older builds stored timed pauses under "human".
 		if v.AIUntil > time.Now().Unix() {
-			return AIState{Mode: "human"}
+			return AIState{Mode: "human", Reason: v.AIReason}
 		}
 	case "waiting", "locked", "notice":
 		return AIState{Mode: "notice", Reason: v.AIReason}
@@ -196,13 +196,48 @@ func SetManual(id string, on bool) error {
 		if err := tx.Model(&v).UpdateColumns(map[string]any{"ai_mode": "", "ai_reason": "", "ai_until": 0, "ai_after_id": last}).Error; err != nil {
 			return err
 		}
+		// Clear historical hard-stop risk bits up to the resumed cursor so an agent-approved resume works cleanly.
+		keepMask := ^uint32(assistant.RiskHardStop)
+		_ = tx.Model(&RiskState{}).Where("visitor_id=?", id).UpdateColumns(map[string]any{
+			"flags":          gorm.Expr("flags & ?", keepMask),
+			"cursor_id":      gorm.Expr("GREATEST(cursor_id, ?)", last),
+			"failures":       0,
+			"retry_at":       0,
+			"failed_through": 0,
+		}).Error
+	}
+	return tx.Commit().Error
+}
+
+// LockManual immediately locks a visitor conversation into manual mode due to a safety trigger.
+func LockManual(id, reason string) error {
+	if DB == nil {
+		return errors.New("database unavailable")
+	}
+	if reason == "" {
+		reason = "触发安全拦截，已转人工"
+	}
+	tx := DB.Begin()
+	if tx.Error != nil {
+		return tx.Error
+	}
+	defer tx.Rollback()
+	var v Visitor
+	if err := tx.Set("gorm:query_option", "FOR UPDATE").Where("visitor_id=?", id).First(&v).Error; err != nil {
+		return err
+	}
+	if v.AIState().Mode == "human" && v.AIReason == "" {
+		return tx.Commit().Error
+	}
+	if err := tx.Model(&v).UpdateColumns(aiStateColumns("manual", reason)).Error; err != nil {
+		return err
 	}
 	return tx.Commit().Error
 }
 
 func AIHistory(id string, mid uint) ([]Message, bool) {
 	var list []Message
-	err := DB.Where("visitor_id=?", id).Order("id desc").Limit(10).Find(&list).Error
+	err := DB.Where("visitor_id=?", id).Order("id desc").Limit(50).Find(&list).Error
 	return list, err == nil && len(list) > 0 && list[0].ID == mid && list[0].MesType == "visitor"
 }
 
@@ -232,7 +267,19 @@ func FinishAI(v Visitor, mid uint, cfg *assistant.Config, d assistant.Decision, 
 		d.Reply = ""
 	}
 	var state map[string]any
-	if reason != "" {
+	if d.Lock {
+		lockReason := reason
+		if lockReason == "" {
+			lockReason = "触发安全拦截，已转人工"
+		}
+		state = aiStateColumns("manual", lockReason)
+		if d.Reply == "" {
+			if err := tx.Model(&current).UpdateColumns(state).Error; err != nil {
+				return 0, err
+			}
+			return 0, tx.Commit().Error
+		}
+	} else if reason != "" {
 		state = aiStateColumns("notice", reason)
 		if d.Reply == "" {
 			if err := tx.Model(&current).UpdateColumns(state).Error; err != nil {

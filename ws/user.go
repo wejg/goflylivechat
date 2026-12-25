@@ -120,9 +120,9 @@ func BroadcastKefu(data []byte, except string) {
 	}
 }
 
-func NotifyRead(sender string) {
+func NotifyRead() {
 	data, _ := json.Marshal(TypeMessage{Type: "teamRead"})
-	BroadcastKefu(data, sender)
+	BroadcastKefu(data, "")
 }
 
 func KefuMessage(visitorId, content string, kefuInfo models.User, messageID uint, clientMessageID string, autoType ...string) {

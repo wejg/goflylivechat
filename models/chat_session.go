@@ -16,6 +16,7 @@ import (
 	"goflylivechat/common"
 )
 
+var ErrAppUnavailable = errors.New("App session temporarily unavailable")
 var ErrAppSession = errors.New("invalid App visitor session")
 
 type AppVisitorSession struct {
@@ -93,13 +94,16 @@ func CreateAppVisitorSession(ctx context.Context, ticket, clientIP string) (Visi
 		return v, "", nil, ErrAppSession
 	}
 	if err := common.AppSourceRequest(ctx, "/api/internal/support/tickets/consume", map[string]string{"ticket": ticket}, &identity); err != nil {
-		return v, "", nil, err
+		if errors.Is(err, common.ErrAppRejected) {
+			return v, "", nil, ErrAppSession
+		}
+		return v, "", nil, ErrAppUnavailable
 	}
 	if identity.AppID != os.Getenv("GOFLY_APP_ID") || !validSourcePart(identity.AppID, 80) || !validSourcePart(identity.UserID, 100) || !validSourcePart(identity.SourceSessionID, 128) || !identity.SourceExpiresAt.After(time.Now()) || len(identity.Name) > 4096 || len(identity.Avatar) > 500 {
 		return v, "", nil, ErrAppSession
 	}
 	if DB == nil {
-		return v, "", nil, ErrAppSession
+		return v, "", nil, ErrAppUnavailable
 	}
 	token, err := randomAppToken()
 	if err != nil {
@@ -212,23 +216,45 @@ func RefreshAppSessionHash(ctx context.Context, hash string) (*AppVisitorSession
 }
 
 func validateAppSessionHash(ctx context.Context, hash string, force bool) (*AppVisitorSession, error) {
-	if DB == nil || len(hash) != 64 {
+	if DB == nil {
+		return nil, ErrAppUnavailable
+	}
+	if len(hash) != 64 {
 		return nil, ErrAppSession
 	}
 	var s AppVisitorSession
-	if DB.Where("hash=? AND revoked_at IS NULL AND expires_at > ?", hash, time.Now()).First(&s).Error != nil {
-		return nil, ErrAppSession
+	load := func() error {
+		err := DB.Where("hash=? AND revoked_at IS NULL AND expires_at > ?", hash, time.Now()).First(&s).Error
+		if gorm.IsRecordNotFoundError(err) {
+			return ErrAppSession
+		}
+		if err != nil {
+			return ErrAppUnavailable
+		}
+		return nil
+	}
+	if err := load(); err != nil {
+		return nil, err
 	}
 	if !force && time.Now().Before(s.VerifiedUntil) {
 		return &s, nil
 	}
-	var check common.AppSessionCheck
+	var check struct {
+		Active    *bool     `json:"active"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
 	// The lease starts before the network call, so slow checks never extend a 60s validity window.
 	checkedAt := time.Now()
 	if err := common.AppSourceRequest(ctx, "/api/internal/support/sessions/check", map[string]string{"app_id": s.AppID, "user_id": s.UserID, "source_session_id": s.SourceSessionID}, &check); err != nil {
-		return nil, ErrAppSession
+		if errors.Is(err, common.ErrAppRejected) {
+			return nil, ErrAppSession
+		}
+		return nil, ErrAppUnavailable
 	}
-	if !check.Active || !check.ExpiresAt.After(time.Now()) {
+	if check.Active == nil || (*check.Active && check.ExpiresAt.IsZero()) {
+		return nil, ErrAppUnavailable
+	}
+	if !*check.Active || !check.ExpiresAt.After(time.Now()) {
 		_ = RevokeAppSession(hash)
 		return nil, ErrAppSession
 	}
@@ -242,11 +268,14 @@ func validateAppSessionHash(ctx context.Context, hash string, force bool) (*AppV
 	}
 	result := DB.Model(&AppVisitorSession{}).Where("hash=? AND revoked_at IS NULL AND expires_at > ?", hash, time.Now()).Updates(map[string]interface{}{"verified_until": lease, "expires_at": gorm.Expr("LEAST(expires_at, ?)", expiry)})
 	if result.Error != nil {
-		return nil, ErrAppSession
+		return nil, ErrAppUnavailable
 	}
 	// Re-read to catch concurrent logout (including identical RowsAffected results).
-	if DB.Where("hash=? AND revoked_at IS NULL AND expires_at > ?", hash, time.Now()).First(&s).Error != nil || !time.Now().Before(s.VerifiedUntil) {
-		return nil, ErrAppSession
+	if err := load(); err != nil {
+		return nil, err
+	}
+	if !time.Now().Before(s.VerifiedUntil) {
+		return nil, ErrAppUnavailable
 	}
 	return &s, nil
 }

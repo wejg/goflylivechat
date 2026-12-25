@@ -46,7 +46,7 @@ func TestAIHandoff(t *testing.T) {
 		mid = save("visitor", "苹果")
 	}
 	list, ok := AIHistory(v.VisitorId, mid)
-	if !ok || len(list) != 10 || list[0].ID != mid {
+	if !ok || len(list) != 11 || list[0].ID != mid {
 		t.Fatal("context window")
 	}
 	d := assistant.Decision{Reply: "技术排障"}
@@ -103,6 +103,17 @@ func TestAIHandoff(t *testing.T) {
 		if id, err := FinishAI(v, mid, cfg, d, ""); id == 0 || err != nil || state().Mode != "" {
 			t.Fatal("next message blocked", err)
 		}
+	}
+	mid = save("visitor", "政治试探")
+	if id, err := FinishAI(v, mid, cfg, assistant.Decision{Action: "redirect", Reply: assistant.RedirectText, Lock: true}, "触发安全拦截，已转人工"); id == 0 || err != nil {
+		t.Fatalf("safety lock reply failed: %d %v", id, err)
+	}
+	if s := state(); s.Mode != "human" || s.Reason != "触发安全拦截，已转人工" {
+		t.Fatalf("expected locked human state with reason, got %+v", s)
+	}
+	mid = save("visitor", "继续试探")
+	if id, err := FinishAI(v, mid, cfg, d, ""); id != 0 || err != nil {
+		t.Fatalf("locked conversation still allowed AI reply: %d %v", id, err)
 	}
 }
 
@@ -175,5 +186,9 @@ func TestLegacyWaitingOnlyAlerts(t *testing.T) {
 	}
 	if (Visitor{Model: Model{ID: 1}, AIMode: "handling"}).CanReply(5) {
 		t.Fatal("manual takeover lost")
+	}
+	locked := (Visitor{Model: Model{ID: 1}, AIMode: "manual", AIReason: "触发安全拦截，已转人工"}).AIState()
+	if locked.Mode != "human" || locked.Reason != "触发安全拦截，已转人工" {
+		t.Fatalf("manual lock reason lost: %+v", locked)
 	}
 }
