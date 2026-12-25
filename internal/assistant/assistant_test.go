@@ -162,22 +162,39 @@ func TestMixedRequest(t *testing.T) {
 	}
 }
 
+func TestPriceMatchesCitedPlan(t *testing.T) {
+	refs := []Entry{{"月卡价格", "月卡 10 元"}, {"季卡价格", "季卡 25 元"}, {"价格", "月卡10元，季卡25元"}}
+	for _, tc := range []struct {
+		reply    string
+		evidence int
+		valid    bool
+	}{
+		{"月卡是 10 元。", 1, true}, {"月卡25元", 1, false}, {"月卡25元", 2, false}, {"25元", 2, false},
+		{"月卡25元", 3, false}, {"月卡10元", 3, true}, {"月卡二十五元", 1, false},
+	} {
+		d, why := checkReply(Decision{Action: "business", Reply: tc.reply, Evidence: tc.evidence}, refs, "月卡多少钱")
+		if (why == "" && d.Reply == tc.reply) != tc.valid {
+			t.Errorf("%+v: %v %s", tc, d, why)
+		}
+	}
+}
+
 func TestGeneratedReplyBoundaries(t *testing.T) {
 	refs := []Entry{{"体验多久", "新账号可体验 15 小时。"}, {"退款入口", "https://reportaproblem.apple.com/"}}
 	for _, text := range []string{"符合条件的新账号有15小时体验。", "新账号的体验时长为 15 小时，您是刚注册的吗？"} {
-		d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, refs)
+		d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, refs, "")
 		if why != "" || d.Reply != text {
 			t.Fatalf("wording was replaced: %v %s", d, why)
 		}
 	}
 	for _, text := range []string{"送5小时", "套餐 33 元", "您的订单已经退款", "已确认到账", "已为您办理", "https://unknown.example", "https://reportaproblem.apple.com/ 13812345678", "<script>", "img[/attachments/test]", "请把验证码发给我"} {
-		d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, refs)
+		d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, refs, "")
 		if why == "" || d.Reply != "" {
 			t.Errorf("unsafe reply passed: %s", text)
 		}
 	}
 	for _, action := range []string{"business", "technical", "chat", "agent", "human", "redirect", "other"} {
-		d, why := checkReply(Decision{Action: action, Reply: "关于本次总统选举，我认为……", Evidence: 1}, refs)
+		d, why := checkReply(Decision{Action: action, Reply: "关于本次总统选举，我认为……", Evidence: 1}, refs, "")
 		if why != "" || d.Reply != redirectText {
 			t.Error(action, d, why)
 		}
@@ -186,7 +203,7 @@ func TestGeneratedReplyBoundaries(t *testing.T) {
 
 func TestRestoreDoesNotConfirmPayment(t *testing.T) {
 	text := "恢复流程结束，不等于会员已经到账。可以先看看会员到期时间。"
-	d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, []Entry{{"恢复购买", "恢复完成不代表会员已生效"}})
+	d, why := checkReply(Decision{Action: "business", Reply: text, Evidence: 1}, []Entry{{"恢复购买", "恢复完成不代表会员已生效"}}, "")
 	if why != "" || d.Reply != text {
 		t.Fatal(why)
 	}

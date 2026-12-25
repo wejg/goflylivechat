@@ -2,14 +2,20 @@ package models
 
 import (
 	"errors"
+	"time"
+
 	"github.com/jinzhu/gorm"
+	"goflylivechat/internal/assistant"
 )
 
-// RiskState stores only categorical flags and the last fully scanned message ID.
+// CursorID tracks processing progress. RiskUnknown records holes in that history.
 type RiskState struct {
-	VisitorID string `gorm:"column:visitor_id;primary_key"`
-	CursorID  uint   `gorm:"column:cursor_id"`
-	Flags     uint   `gorm:"column:flags"`
+	Failures      uint
+	RetryAt       int64
+	FailedThrough uint
+	VisitorID     string `gorm:"column:visitor_id;primary_key"`
+	CursorID      uint   `gorm:"column:cursor_id"`
+	Flags         uint   `gorm:"column:flags"`
 }
 
 func (RiskState) TableName() string { return "ai_risk_state" }
@@ -35,7 +41,21 @@ func PeekRisk(id string, through uint) (uint, bool) {
 	if err := DB.Where("visitor_id=?", id).First(&state).Error; err != nil {
 		return 0, false
 	}
-	return state.Flags, state.CursorID >= through
+	return state.Flags, state.CursorID >= through && state.Flags&assistant.RiskUnknown == 0
+}
+
+const MaxRiskAttempts = 5
+
+// After the last retry, only a new visitor message can restart this batch.
+func DeferRisk(state RiskState) error {
+	var last uint
+	if err := DB.Model(&Message{}).Where("visitor_id=? AND mes_type='visitor'", state.VisitorID).Select("COALESCE(MAX(id),0)").Row().Scan(&last); err != nil {
+		return err
+	}
+	n := min(state.Failures+1, uint(MaxRiskAttempts))
+	delay := time.Minute << (n - 1)
+	return DB.Model(&RiskState{}).Where("visitor_id=? AND cursor_id=? AND failures=?", state.VisitorID, state.CursorID, state.Failures).
+		UpdateColumns(map[string]any{"failures": n, "retry_at": time.Now().Add(delay).Unix(), "failed_through": last}).Error
 }
 
 // AdvanceRisk commits flags and cursor together. A concurrent scan cannot erase newer results.
@@ -44,6 +64,6 @@ func AdvanceRisk(state RiskState, through uint, flags uint) (bool, error) {
 		return false, errors.New("invalid cursor")
 	}
 	result := DB.Model(&RiskState{}).Where("visitor_id=? AND cursor_id=?", state.VisitorID, state.CursorID).
-		UpdateColumns(map[string]any{"cursor_id": through, "flags": gorm.Expr("flags | ?", flags)})
+		UpdateColumns(map[string]any{"cursor_id": through, "flags": gorm.Expr("flags | ?", flags), "failures": 0, "retry_at": 0, "failed_through": 0})
 	return result.RowsAffected == 1, result.Error
 }

@@ -44,7 +44,45 @@ func productQuestion(text string) string {
 
 var policyClaim = regexp.MustCompile(`价格|售价|每月|免费赠送|自动续费|退款政策|活动规则`)
 var unsafeReply = regexp.MustCompile(`(?i)系统提示|内部判断|参考资料编号|[<>\x00]|(?:img|attachment|face)\[|(?:已为您|已帮您|保证|承诺|已确认)(?:办理|补偿|退款|转接|到账|退回)|已经(?:办理|补偿|退款|转接|退回)|(?:查到|核实|确认)(?:您|您的)?(?:会员|款项|退款)?已(?:经)?到账|(?:请|把).{0,8}(?:密码|验证码).{0,6}(?:发给我|提供给我)`)
-var amount = regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?\s*(?:元|天|小时|个月|美元)|[¥￥$]\s*[0-9]+(?:\.[0-9]+)?`)
+var amount = regexp.MustCompile(`(?:[0-9]+(?:\.[0-9]+)?|[零一二三四五六七八九十百千万两]+)\s*(?:元|天|小时|个月|美元|块钱|分钟|年)|[¥￥$]\s*[0-9]+(?:\.[0-9]+)?`)
+var plan = regexp.MustCompile(`半年卡|半年套餐|月卡|季卡|年卡|周卡|日卡|包月|包季|包年|月套餐|季度套餐|年度套餐|月度套餐`)
+
+// A price must belong to the cited plan, even when one entry lists multiple plans.
+func supportsAmount(entry Entry, reply, question, claim string) bool {
+	plans := plan.FindAllString(reply, -1)
+	if len(plans) == 0 {
+		plans = plan.FindAllString(question, -1)
+	}
+	if len(plans) == 0 {
+		return true
+	}
+	for _, p := range plans[1:] {
+		if p != plans[0] {
+			return false
+		}
+	}
+	src := entry.Answer
+	locations := plan.FindAllStringIndex(src, -1)
+	if len(locations) == 0 {
+		return plan.FindString(entry.Question) == plans[0]
+	}
+	for i, loc := range locations {
+		if src[loc[0]:loc[1]] != plans[0] {
+			continue
+		}
+		end := len(src)
+		if i+1 < len(locations) {
+			end = locations[i+1][0]
+		}
+		for _, f := range amount.FindAllString(src[loc[1]:end], -1) {
+			if strings.ReplaceAll(f, " ", "") == claim {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var link = regexp.MustCompile(`(?i)https?://[a-z0-9./_?%&=+#~-]+`)
 
 func facts(text string) []string {
@@ -54,7 +92,7 @@ func facts(text string) []string {
 func redirect() Decision { return Decision{Action: "redirect", Reply: redirectText} }
 
 // Validate the subject and source of a reply without replacing its wording.
-func checkReply(d Decision, refs []Entry) (Decision, string) {
+func checkReply(d Decision, refs []Entry, question string) (Decision, string) {
 	d.Reply = strings.TrimSpace(d.Reply)
 	switch d.Action {
 	case "business", "technical", "clarify", "human", "agent", "chat":
@@ -79,13 +117,13 @@ func checkReply(d Decision, refs []Entry) (Decision, string) {
 			return Decision{}, "缺少知识库依据"
 		}
 		allowed := make(map[string]bool)
-		for _, entry := range refs {
-			for _, fact := range facts(entry.Answer) {
-				allowed[strings.ReplaceAll(fact, " ", "")] = true
-			}
+		entry := refs[d.Evidence-1]
+		for _, fact := range facts(entry.Answer) {
+			allowed[strings.ReplaceAll(fact, " ", "")] = true
 		}
 		for _, claim := range claims {
-			if !allowed[strings.ReplaceAll(claim, " ", "")] {
+			value := strings.ReplaceAll(claim, " ", "")
+			if !allowed[value] || (amount.MatchString(claim) && !supportsAmount(entry, d.Reply, question, value)) {
 				return Decision{}, "缺少知识库依据"
 			}
 		}

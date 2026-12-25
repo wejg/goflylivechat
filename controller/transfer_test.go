@@ -86,7 +86,7 @@ func (f transferFixture) request(t *testing.T, method, endpoint, actor string, v
 		req.RemoteAddr = "192.0.2.2:1234"
 	}
 	tools.LimitQueue.Lock()
-	delete(tools.LimitQueue.LimitQueue, "sendmessage:"+strings.Split(req.RemoteAddr, ":")[0])
+	delete(tools.LimitQueue.LimitQueue, "sendmessage:"+f.visitor.VisitorId)
 	tools.LimitQueue.Unlock()
 	w := httptest.NewRecorder()
 	f.engine.ServeHTTP(w, req)
@@ -247,6 +247,28 @@ func TestVisitorLoginReturnsNewVisitorDatabaseFields(t *testing.T) {
 	response := f.request(t, "POST", "/visitor_login", "", url.Values{"visitor_id": {f.visitor.VisitorId}, "to_id": {f.from.Name}, "refer": {"created"}})
 	if response.Code != 200 || response.Result.ID == 0 || response.Result.CreatedAt.IsZero() || response.Result.Refer != "created" {
 		t.Fatalf("new visitor not returned from database: %+v", response)
+	}
+}
+
+func TestSharedIPVisitorLimits(t *testing.T) {
+	a, b := newTransferFixture(t), newTransferFixture(t)
+	transferSocket(t, a.from.Name, "", false)
+	send := func(f transferFixture, key string) int {
+		form := url.Values{"type": {"visitor"}, "from_id": {f.visitor.VisitorId}, "to_id": {f.from.Name}, "client_message_id": {key}, "content": {"test"}}
+		req := httptest.NewRequest(http.MethodPost, "/2/message", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "192.0.2.219:4567"
+		w := httptest.NewRecorder()
+		f.engine.ServeHTTP(w, req)
+		var res struct{ Code int }
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Code
+	}
+	key := tools.Uuid()
+	if send(a, key) != 200 || send(b, tools.Uuid()) != 200 || send(a, key) != 200 || send(a, tools.Uuid()) != 400 {
+		t.Fatal("shared IP blocked another customer, blocked a retry, or failed to throttle the sender")
 	}
 }
 

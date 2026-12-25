@@ -85,6 +85,10 @@ func LoadAI() error {
 			}
 		}
 	}
+	if cfg.Key == "" && (len(row.Secret) > 0 || row.Enabled) {
+		cfg.KeyError = true
+		cfg.Enabled = false
+	}
 	activeAI.Store(cfg)
 	return nil
 }
@@ -97,6 +101,9 @@ func SaveAI(cfg assistant.Config, md string) error {
 			return errors.New("读取配置失败")
 		}
 		row.Enabled, row.Images, row.Base, row.Model = cfg.Enabled, cfg.Images, cfg.Base, cfg.Model
+		if old.KeyError && cfg.Key == "" {
+			return errors.New("已保存的密钥不可用，请恢复原服务密钥或重新填写 API Key 后保存")
+		}
 		if cfg.Key == "" && cfg.Base == old.Base {
 			cfg.Key = old.Key
 		}

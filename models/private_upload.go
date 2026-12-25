@@ -8,6 +8,7 @@ import (
 )
 
 type PrivateUpload struct {
+	AIAllowed bool   `gorm:"column:ai_allowed;not null;default:false" json:"-"`
 	ID        string `gorm:"type:varchar(36);primary_key"`
 	Path      string `gorm:"type:varchar(512);not null"`
 	Name      string `gorm:"type:varchar(255);not null"`
@@ -28,7 +29,12 @@ func RecordPrivateUpload(filePath, name, visitorID, agentID string) (PrivateUplo
 	if DB == nil || visitorID == "" && agentID == "" {
 		return row, errors.New("upload owner required")
 	}
-	return row, DB.Create(&row).Error
+	if cfg := AI(); cfg != nil && cfg.Enabled && cfg.Images && visitorID != "" && agentID == "" {
+		v := FindVisitorByVistorId(visitorID)
+		row.AIAllowed = v.ID != 0 && v.AIState().Mode != "human"
+	}
+	err := DB.Create(&row).Error
+	return row, err
 }
 func CanReadPrivateUpload(id, visitorID, agentID string) (bool, error) {
 	if DB == nil {

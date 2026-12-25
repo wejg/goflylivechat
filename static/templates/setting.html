@@ -364,7 +364,8 @@
                     <el-button type="text" @click="requestAI(null)" :disabled="aiBusy">重新加载并放弃修改</el-button>
                 </p>
                 <div v-if="aiSaved" role="status" style="margin-bottom:18px;line-height:1.8">
-                    <el-tag :type="aiSaved.enabled?'success':'info'">已保存 · 自动接待<{aiSaved.enabled?'开启':'关闭'}></el-tag>
+                    <p v-if="aiSaved.key_error" role="alert" style="color:#b42318">自动接待已暂停。无法读取已保存的密钥，请恢复原服务密钥或重新填写 API Key 并开启自动接待。</p>
+                    <el-tag v-else :type="aiSaved.enabled?'success':'info'">已保存 · 自动接待<{aiSaved.enabled?'开启':'关闭'}></el-tag>
                     <el-tag v-if="aiDirty" type="warning">有修改未保存</el-tag>
                     <p class="studio-card-desc">点击“保存并生效”后更新。开启后从下一条新咨询开始接待，不补答历史消息。</p>
                 </div>

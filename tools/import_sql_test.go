@@ -1,15 +1,15 @@
 package tools
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestImportSql(t *testing.T) {
-	tool:=&ImportSqlTool{
-		SqlPath:  "../import.sql",
-		Username: "go-fly",
-		Password: "go-fly",
-		Server:   "127.0.0.1",
-		Port:     "3306",
-		Database: "go-fly",
+	tool := ImportSqlTool{SqlPath: filepath.Join(t.TempDir(), "missing.sql")}
+	if err := tool.ImportSql(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing file before opening a database, got %v", err)
 	}
-	tool.ImportSql()
 }

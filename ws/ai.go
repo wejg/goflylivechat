@@ -46,10 +46,14 @@ func PublishAIState(id string) {
 
 var imageRef = regexp.MustCompile(`^img\[/attachments/([a-zA-Z0-9-]+)\]$`)
 
-func imageData(id, content string) string {
+func imageData(id, content string, mid uint) string {
 	m := imageRef.FindStringSubmatch(content)
 	var up models.PrivateUpload
-	q := models.DB.Where("visitor_id=?", id)
+	q := models.DB.Where("visitor_id=? AND ai_allowed=1", id)
+	// An upload can precede takeover even if the message was sent during it.
+	if mid != 0 {
+		q = q.Where("NOT EXISTS (SELECT 1 FROM visitor WHERE visitor_id=? AND ai_after_id>=?)", id, mid)
+	}
 	if m != nil && common.AppChatEnabled() {
 		q = q.Where("id=?", m[1])
 	} else if !common.AppChatEnabled() && strings.HasPrefix(content, "img[/static/upload/") && strings.HasSuffix(content, "]") {
@@ -104,7 +108,7 @@ func reviewHistory(id string, mid uint, images bool) ([]any, bool) {
 		case strings.HasPrefix(m.Content, "img["):
 			data := ""
 			if images {
-				data = imageData(id, m.Content)
+				data = imageData(id, m.Content, m.ID)
 			}
 			if data == "" || size+len(data) > maxBytes {
 				if i == 0 {
@@ -139,6 +143,20 @@ func reviewHistory(id string, mid uint, images bool) ([]any, bool) {
 func prepareAI(cfg *assistant.Config, list []models.Message) ([]assistant.Turn, []assistant.Entry, string) {
 	var turns []assistant.Turn
 	var history strings.Builder
+	// Include at most one recent screenshot with a follow-up, within the same exchange.
+	previous := -1
+	if cfg.Images && !stringsContainAttachment(list[0].Content) {
+		for i := 1; i < len(list) && i <= 3; i++ {
+			m := list[i]
+			if list[0].CreatedAt.Sub(m.CreatedAt) > 10*time.Minute {
+				break
+			}
+			if m.MesType == "visitor" && strings.HasPrefix(m.Content, "img[") {
+				previous = i
+				break
+			}
+		}
+	}
 	for i := len(list) - 1; i >= 0; i-- {
 		m := list[i]
 		role := "user"
@@ -147,14 +165,17 @@ func prepareAI(cfg *assistant.Config, list []models.Message) ([]assistant.Turn, 
 		}
 		text := assistant.Mask(m.Content)
 		if strings.HasPrefix(m.Content, "attachment[") || strings.HasPrefix(m.Content, "img[") {
-			if i != 0 {
+			if i != 0 && i != previous {
 				continue
 			}
 			if !cfg.Images {
 				return nil, nil, "附件需人工查看"
 			}
-			url := imageData(m.VisitorId, m.Content)
+			url := imageData(m.VisitorId, m.Content, m.ID)
 			if url == "" {
+				if i != 0 {
+					continue
+				}
 				return nil, nil, "附件需人工查看"
 			}
 			turns = append(turns, assistant.Turn{Role: role, Content: []any{map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}}}})

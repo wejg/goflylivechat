@@ -20,9 +20,19 @@ type migration struct {
 func migrations() []migration {
 	return []migration{
 		{
+			name:    "图片上传时的自动识别权限",
+			applied: func() bool { return !hasTable("private_upload") || hasColumn("private_upload", "ai_allowed") },
+			stmt:    "ALTER TABLE private_upload ADD ai_allowed boolean NOT NULL DEFAULT 0",
+		},
+		{
 			name:    "客服历史风险记录",
 			applied: func() bool { return hasTable("ai_risk_state") },
 			stmt:    "CREATE TABLE ai_risk_state (visitor_id varchar(100) NOT NULL PRIMARY KEY, cursor_id bigint unsigned NOT NULL DEFAULT 0, flags int unsigned NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		},
+		{
+			name:    "历史风险重试进度",
+			applied: func() bool { return hasColumn("ai_risk_state", "retry_at") },
+			stmt:    "ALTER TABLE ai_risk_state ADD failures int unsigned NOT NULL DEFAULT 0, ADD retry_at bigint NOT NULL DEFAULT 0, ADD failed_through bigint unsigned NOT NULL DEFAULT 0",
 		},
 		{
 			name:    "恢复接待时跳过旧消息",

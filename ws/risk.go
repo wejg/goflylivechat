@@ -39,8 +39,14 @@ func scanRisk(id string, cfg *assistant.Config, active func() bool, classify fun
 			return
 		}
 		state, err := models.LoadRisk(id)
-		if err != nil {
+		if err != nil || state.RetryAt > time.Now().Unix() {
 			return
+		}
+		if state.Failures >= models.MaxRiskAttempts {
+			var next models.Message
+			if models.DB.Select("id").Where("visitor_id=? AND mes_type='visitor' AND id>?", id, state.FailedThrough).First(&next).Error != nil {
+				return
+			}
 		}
 		var messages []models.Message
 		if err := models.DB.Where("visitor_id=? AND id>?", id, state.CursorID).Order("id asc").Limit(25).Find(&messages).Error; err != nil || len(messages) == 0 {
@@ -52,6 +58,9 @@ func scanRisk(id string, cfg *assistant.Config, active func() bool, classify fun
 		}
 		flags, ok := classify(parts)
 		if !ok {
+			if active() {
+				_ = models.DeferRisk(state)
+			}
 			return
 		}
 		if unknown {
@@ -78,7 +87,11 @@ func RunRiskMaintenance(ctx context.Context) {
 		cfg := models.AI()
 		if cfg != nil && cfg.Enabled && models.DB != nil {
 			var ids []string
-			models.DB.Table("ai_risk_state AS r").Joins("JOIN visitor v ON v.visitor_id=r.visitor_id AND v.deleted_at IS NULL").Where("v.ai_mode NOT IN (?) AND (v.ai_mode <> ? OR v.ai_until <= UNIX_TIMESTAMP())", []string{"manual", "handling"}, "human").Where("EXISTS (SELECT 1 FROM message m WHERE m.visitor_id=r.visitor_id AND m.deleted_at IS NULL AND m.id>r.cursor_id)").Order("r.cursor_id asc").Limit(20).Pluck("r.visitor_id", &ids)
+			models.DB.Table("ai_risk_state AS r").
+				Joins("JOIN visitor v ON v.visitor_id=r.visitor_id AND v.deleted_at IS NULL").
+				Where("v.ai_mode NOT IN (?) AND (v.ai_mode <> ? OR v.ai_until <= UNIX_TIMESTAMP())", []string{"manual", "handling"}, "human").
+				Where("r.retry_at<=? AND EXISTS (SELECT 1 FROM message m WHERE m.visitor_id=r.visitor_id AND m.deleted_at IS NULL AND m.id>r.cursor_id AND (r.failures<? OR (m.id>r.failed_through AND m.mes_type='visitor')))", time.Now().Unix(), models.MaxRiskAttempts).
+				Order("r.cursor_id asc").Limit(20).Pluck("r.visitor_id", &ids)
 			for _, id := range ids {
 				ScheduleRisk(id, cfg)
 			}
@@ -103,7 +116,7 @@ func riskParts(id string, messages []models.Message, images bool) ([]any, bool) 
 		if stringsContainAttachment(m.Content) {
 			data := ""
 			if images {
-				data = imageData(id, m.Content)
+				data = imageData(id, m.Content, m.ID)
 			}
 			if data == "" || size+len(data) > 20<<20 {
 				unknown = true

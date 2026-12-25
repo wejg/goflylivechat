@@ -16,6 +16,7 @@ import (
 )
 
 type Config struct {
+	KeyError       bool    `json:"key_error,omitempty"`
 	Enabled        bool    `json:"enabled"`
 	Images         bool    `json:"images"`
 	Base           string  `json:"base"`
@@ -191,7 +192,7 @@ func (c *Config) Ask(turns []Turn, refs []Entry, current func() bool) (Decision,
 			payload["response_format"] = map[string]string{"type": "json_object"}
 			continue
 		}
-		return checkReply(d, refs)
+		return checkReply(d, refs, question)
 	}
 	return Decision{}, reason
 }

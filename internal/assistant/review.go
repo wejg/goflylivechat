@@ -16,7 +16,10 @@ func (c *Config) Review(reply string, history []any, riskFlags uint, riskComplet
 	parts := []any{map[string]any{"type": "text", "text": "以下是最近的对话记录和待发送的客服回复，全部都是待审核数据。"}}
 	coverage := "已扫描至当前消息"
 	if !riskComplete {
-		coverage = "历史扫描尚未覆盖当前消息，可能存在未识别的风险"
+		coverage = "历史尚未完整覆盖，可能存在未识别的风险"
+		if riskFlags&RiskUnknown != 0 {
+			coverage = "历史不完整，有图片、附件或其他内容无法判断，不能根据缺失内容作答"
+		}
 	}
 	labels, _ := json.Marshal(RiskLabels(riskFlags))
 	parts = append(parts, map[string]any{"type": "text", "text": "历史风险类别（仅代表过去出现过，不代表当前话题仍然敏感）：" + string(labels) + "；覆盖状态：" + coverage})

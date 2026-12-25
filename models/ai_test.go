@@ -106,6 +106,53 @@ func TestAIHandoff(t *testing.T) {
 	}
 }
 
+func TestAIKeyRecoveryAndImagePermission(t *testing.T) {
+	if os.Getenv("GOFLY_TEST_DB") != "1" {
+		t.Skip("needs disposable database")
+	}
+	old := AI()
+	defer activeAI.Store(old)
+	var n int
+	if err := DB.Model(&AISetting{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatal("expected empty test settings", err)
+	}
+	defer DB.Exec("DELETE FROM ai_setting WHERE id=1")
+	t.Setenv("GOFLY_JWT_SECRET", "only-local-test-recovery-key-123456-abcxyz")
+	cfg := assistant.Config{Enabled: true, Images: true, Base: "https://example.invalid/v1", Model: "test", Key: "mock"}
+	if err := SaveAI(cfg, "#### T01｜测试\n**可以这样回**：合成答复"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureUploadSchema(); err != nil {
+		t.Fatal(err)
+	}
+	v := Visitor{VisitorId: tools.Uuid(), Name: "test", ToId: "test"}
+	if err := DB.Create(&v).Error; err != nil {
+		t.Fatal(err)
+	}
+	defer DB.Unscoped().Delete(&v)
+	defer DB.Where("visitor_id=?", v.VisitorId).Delete(&PrivateUpload{})
+	for _, manual := range []bool{false, true} {
+		if err := SetManual(v.VisitorId, manual); err != nil {
+			t.Fatal(err)
+		}
+		up, err := RecordPrivateUpload("test.png", "test.png", v.VisitorId, "")
+		if err != nil || up.AIAllowed == manual {
+			t.Fatal("wrong upload permission", err)
+		}
+	}
+	t.Setenv("GOFLY_JWT_SECRET", "different-local-test-key-987654321-abcxyz")
+	if err := LoadAI(); err != nil || AIEnabled() || !AI().KeyError {
+		t.Fatal("invalid key still active", err)
+	}
+	if SaveAI(assistant.Config{Base: cfg.Base}, "") == nil {
+		t.Fatal("overwrote encrypted key")
+	}
+	t.Setenv("GOFLY_JWT_SECRET", "only-local-test-recovery-key-123456-abcxyz")
+	if err := LoadAI(); err != nil || !AIEnabled() || AI().Key != cfg.Key || AI().Count != 1 {
+		t.Fatal("could not restore settings", err)
+	}
+}
+
 func TestKnowledgeMetadata(t *testing.T) {
 	var cfg assistant.Config
 	if err := loadKnowledge(&cfg, "# 隈影客服知识库 v3.0\r\n#### T01｜测试\n**可以这样回**：测试答复\n#### N05｜特殊\n**仅供人工回复**：内部信息"); err != nil {

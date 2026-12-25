@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"goflylivechat/internal/assistant"
 	"goflylivechat/models"
@@ -31,8 +32,11 @@ func TestAIImageScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer models.DB.Delete(&up)
+	if err := models.DB.Model(&up).UpdateColumn("ai_allowed", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	content := "img[/attachments/" + up.ID + "]"
-	if imageData("other", content) != "" {
+	if imageData("other", content, 0) != "" {
 		t.Fatal("wrong visitor")
 	}
 	list := []models.Message{{MesType: "visitor", VisitorId: id, Content: content}, {MesType: "visitor", Content: "13812345678"}}
@@ -43,6 +47,29 @@ func TestAIImageScope(t *testing.T) {
 	data, _ := json.Marshal(turns)
 	if why != "" || !strings.Contains(string(data), "data:image/png;base64,") || strings.Contains(string(data), up.ID) || strings.Contains(string(data), "13812345678") {
 		t.Fatal("image request privacy", why)
+	}
+	list = []models.Message{{MesType: "visitor", VisitorId: id, Content: "刚才这张图是什么意思？"}, list[0]}
+	list[0].CreatedAt = time.Now()
+	list[1].CreatedAt = list[0].CreatedAt.Add(-time.Minute)
+	check := func(want bool) {
+		turns, _, why := prepareAI(&assistant.Config{Images: true}, list)
+		data, _ := json.Marshal(turns)
+		if why != "" || strings.Contains(string(data), "image_url") != want {
+			t.Fatal("follow-up image", want, why)
+		}
+	}
+	check(true)
+	list[1].CreatedAt = list[0].CreatedAt.Add(-11 * time.Minute)
+	check(false)
+	list[1].CreatedAt = list[0].CreatedAt
+	if err := models.DB.Model(&up).UpdateColumn("ai_allowed", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	parts, incomplete := riskParts(id, list, true)
+	raw, _ := json.Marshal(parts)
+	if !incomplete || strings.Contains(string(raw), "image_url") {
+		t.Fatal("protected upload sent to classifier")
 	}
 }
 
@@ -64,6 +91,9 @@ func TestReviewHistoryIncludesEarlierMessagesAndImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer models.DB.Delete(&up)
+	if err := models.DB.Model(&up).UpdateColumn("ai_allowed", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	defer models.DB.Unscoped().Where("visitor_id=?", id).Delete(&models.Message{})
 	for _, content := range []string{"手机号13812345678", "img[/attachments/" + up.ID + "]", "请继续"} {
 		row := models.Message{VisitorId: id, KefuId: "test", MesType: "visitor", Content: content, Status: "unread"}

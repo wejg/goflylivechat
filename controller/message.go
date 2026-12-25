@@ -122,12 +122,12 @@ func SendMessageV2(c *gin.Context) {
 	if handled {
 		return
 	}
-	rateKey, rateLimit := "sendmessage:"+c.ClientIP(), uint(1)
+	rateKey, rateLimit := "sendmessage:"+visitorInfo.VisitorId, uint(1)
 	if faqAnswer != "" {
 		rateKey, rateLimit = "sendfaq:"+visitorInfo.VisitorId, 3
 	}
-	if !found && !tools.LimitFreqSingle(rateKey, rateLimit, 2) {
-		c.JSON(200, gin.H{"code": 400, "msg": c.ClientIP() + "发送频率过快"})
+	if !found && (!tools.LimitFreqSingle(rateKey, rateLimit, 2) || !tools.LimitFreqSingle("send-ip:"+c.ClientIP(), 60, 2)) {
+		c.JSON(200, gin.H{"code": 400, "msg": "发送频率过快，请稍后再试"})
 		return
 	}
 	var messageID uint
