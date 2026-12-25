@@ -20,6 +20,11 @@ type migration struct {
 func migrations() []migration {
 	return []migration{
 		{
+			name:    "客服历史风险记录",
+			applied: func() bool { return hasTable("ai_risk_state") },
+			stmt:    "CREATE TABLE ai_risk_state (visitor_id varchar(100) NOT NULL PRIMARY KEY, cursor_id bigint unsigned NOT NULL DEFAULT 0, flags int unsigned NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+		},
+		{
 			name:    "恢复接待时跳过旧消息",
 			applied: func() bool { return hasColumn("visitor", "ai_after_id") },
 			stmt:    "ALTER TABLE visitor ADD ai_after_id bigint unsigned NOT NULL DEFAULT 0",

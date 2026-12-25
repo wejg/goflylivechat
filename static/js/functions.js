@@ -142,6 +142,9 @@ function renderMessageToken(token, baseUrl) {
     }
     return escapeHtml(token);
 }
+function highlightSupportTerms(escapedText) {
+    return String(escapedText || '').replace(/「([^」\u0000]{1,24})」/g, '<span class="chat-ui-tag">「$1」</span>');
+}
 function replaceContent(content, baseUrl) {
     baseUrl = baseUrl || '';
     var tokens = [];
@@ -151,6 +154,41 @@ function replaceContent(content, baseUrl) {
     });
     text = escapeHtml(text).replace(/\n/g, '<br>');
     return text.replace(/\u0000(\d+)\u0000/g, function (_, index) {
+        return renderMessageToken(tokens[Number(index)], baseUrl);
+    });
+}
+function formatSupportContent(content, baseUrl) {
+    baseUrl = baseUrl || '';
+    var tokens = [];
+    var text = String(content || '').replace(/face\[[^\]]*\]|img\[[^\]]*\]|attachment\[[\s\S]*?\]/g, function (token) {
+        var index = tokens.push(token) - 1;
+        return '\u0000' + index + '\u0000';
+    });
+    var rawLines = text.split('\n');
+    var parsed = [];
+    for (var i = 0; i < rawLines.length; i++) {
+        var line = rawLines[i];
+        var stepMatch = line.match(/^\s*(\d{1,2})[\.、]\s+([\s\S]+)$/);
+        if (stepMatch) {
+            parsed.push({
+                step: true,
+                html: '<div class="chat-step"><span class="chat-step-num">' + stepMatch[1] + '</span><span class="chat-step-body">' + highlightSupportTerms(escapeHtml(stepMatch[2].trim())) + '</span></div>'
+            });
+        } else {
+            parsed.push({
+                step: false,
+                html: highlightSupportTerms(escapeHtml(line))
+            });
+        }
+    }
+    var joined = '';
+    for (var j = 0; j < parsed.length; j++) {
+        if (j > 0 && !parsed[j].step && !parsed[j - 1].step) {
+            joined += '<br>';
+        }
+        joined += parsed[j].html;
+    }
+    return joined.replace(/\u0000(\d+)\u0000/g, function (_, index) {
         return renderMessageToken(tokens[Number(index)], baseUrl);
     });
 }

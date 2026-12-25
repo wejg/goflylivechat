@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -28,10 +29,14 @@ func TestReviewFailsClosed(t *testing.T) {
 				t.Error("unexpected review input")
 			}
 			parts, ok := input.Messages[1].Content.([]any)
-			if !ok || len(parts) != 4 {
+			if !ok || len(parts) != 5 {
 				t.Error("history and image missing")
 			} else {
-				image := parts[2].(map[string]any)
+				coverage := parts[1].(map[string]any)["text"].(string)
+				if !strings.Contains(coverage, "politics") || !strings.Contains(coverage, "尚未") {
+					t.Error("risk category or incomplete coverage missing")
+				}
+				image := parts[3].(map[string]any)
 				if image["type"] != "image_url" {
 					t.Error("image missing")
 				}
@@ -41,7 +46,7 @@ func TestReviewFailsClosed(t *testing.T) {
 		}))
 		old := client
 		client = server.Client()
-		got := (&Config{Base: server.URL, Key: "test"}).Review("测试候选回复", []any{map[string]any{"type": "text", "text": "客户：[已隐藏]"}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64,AA=="}}})
+		got := (&Config{Base: server.URL, Key: "test"}).Review("测试候选回复", []any{map[string]any{"type": "text", "text": "客户：[已隐藏]"}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:image/png;base64,AA=="}}}, 1, false)
 		client = old
 		server.Close()
 		if got != tc.want {

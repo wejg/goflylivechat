@@ -188,6 +188,7 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 			return
 		}
 	}
+	ScheduleRisk(id, cfg)
 	var d assistant.Decision
 	var reason string
 	select {
@@ -219,7 +220,8 @@ func AIReply(v models.Visitor, k models.User, mid uint, cfg *assistant.Config) {
 					return
 				}
 				history, ok := reviewHistory(id, mid, cfg.Images)
-				if !ok || !cfg.Review(d.Reply, history) {
+				flags, complete := models.PeekRisk(id, mid)
+				if !ok || !cfg.Review(d.Reply, history, flags, complete) {
 					d.Reply = "这边暂时无法回答这个问题，您可以继续咨询隈影的使用问题。"
 					reason = "回复审核未通过或不可用"
 				}

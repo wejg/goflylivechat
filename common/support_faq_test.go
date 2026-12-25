@@ -25,3 +25,31 @@ func TestSupportFAQUsesPlatformWithoutChangingTheQuestion(t *testing.T) {
 		}
 	}
 }
+
+func TestSupportCatalogMatchesPlatformFAQAnswers(t *testing.T) {
+	catalog := SupportCatalog()
+	if len(catalog) != 6 {
+		t.Fatalf("got %d catalog items", len(catalog))
+	}
+	for _, item := range catalog {
+		if item.ID == "" || item.Category == "" || item.Question == "" || item.Answer == "" {
+			t.Fatalf("incomplete catalog item: %+v", item)
+		}
+		_, def := SupportFAQ(item.ID, "unknown")
+		if def != item.Answer {
+			t.Fatalf("catalog default answer mismatch for %s", item.ID)
+		}
+		if item.AppleAnswer != "" {
+			_, apple := SupportFAQ(item.ID, "ios")
+			if apple != item.AppleAnswer {
+				t.Fatalf("catalog apple answer mismatch for %s", item.ID)
+			}
+		}
+		if item.AndroidAnswer != "" {
+			_, android := SupportFAQ(item.ID, "android")
+			if android != item.AndroidAnswer {
+				t.Fatalf("catalog android answer mismatch for %s", item.ID)
+			}
+		}
+	}
+}

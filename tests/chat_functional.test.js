@@ -354,6 +354,8 @@ for (const [name, initialId, expected] of [['explicit identity overrides cache',
 
 test('authenticated history starts before socket open and reconnect fills missed pages alongside concurrent replies', () => {
     const c = chat();
+    assert.equal(c.app.messages.pagesize, 15);
+    c.app.messages.pagesize = 5;
     c.app.getUserInfo();
     finish(c.requests[0], { code: 200, result: { visitor_id: 'a', to_id: 'qa-agent', token: 'visitor-token' } });
     const first=c.history();
@@ -437,14 +439,14 @@ for (const kind of ['agent', 'visitor']) {
         c.app.msgList = Array.from({ length: 200 }, (_, i) => message(i + 26));
         c.app.messages.page = 15;
         c.app.getHistoryMessage();
-        history(c.history(), kind === 'agent' ? [25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11] : [25, 24, 23, 22, 21]);
-        assert.equal(c.app.msgList[0].id, kind === 'agent' ? 11 : 21);
+        history(c.history(), [25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11]);
+        assert.equal(c.app.msgList[0].id, 11);
         assert.equal(c.app.showLoadMore, true);
         c.receive(226);
         assert.equal(c.app.msgList.length, 200);
         assert.equal(c.app.hasNewer,true);
         assert.equal(ids(c.app).includes(226),false);
-        assert.equal(c.app.msgList[0].id, kind === 'agent' ? 11 : 21);
+        assert.equal(c.app.msgList[0].id, 11);
     });
 }
 
@@ -764,7 +766,7 @@ for (const kind of ['agent', 'visitor']) {
     test(`${kind} loads immediately before its oldest retained message after realtime traffic reaches the cap`, () => {
         const c = chat(kind);
         c.app.getHistoryMessage();
-        const initial = kind === 'agent' ? [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6] : [20, 19, 18, 17, 16];
+        const initial = [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6];
         history(c.history(), initial);
         for (let id = 21; id <= 220; id++) c.receive(id);
         assert.equal(c.app.msgList.length, 200);
@@ -773,12 +775,12 @@ for (const kind of ['agent', 'visitor']) {
         const older = c.history();
         assert.equal(older.data.before_id, 21);
         history(older, initial);
-        assert.equal(c.app.msgList[0].id, kind === 'agent' ? 6 : 16);
+        assert.equal(c.app.msgList[0].id, 6);
         assert.equal(c.app.msgList.length, 200);
         assert.equal(c.app.hasNewer,true);
         c.receive(221);
         c.app.getHistoryMessage();
-        assert.equal(c.history().data.before_id, kind === 'agent' ? 6 : 16);
+        assert.equal(c.history().data.before_id, 6);
     });
 }
 
@@ -965,9 +967,13 @@ test('FAQ initializes once after successful history and respects early input', (
 
 test('App FAQ is outside chat history and uses the same real presence node as the browser', () => {
     const html = fs.readFileSync(path.join(__dirname,'../static/templates/chat_page.html'),'utf8');
+    const css = fs.readFileSync(path.join(__dirname,'../static/css/visitor-chat.css'),'utf8');
     assert.ok(html.indexOf('id="support-faq-heading"') < html.indexOf('<chat-window'));
+    assert.match(html,/class="chatEntTitle support-header"/);
+    assert.ok(html.indexOf('class="chatEntBox"') < html.indexOf('class="chat-window-status"'));
     assert.equal((html.match(/class="chat-window-status"/g) || []).length,1);
     assert.doesNotMatch(html,/自动问答|客服助手/);
+    assert.doesNotMatch(css,/align-content:\s*safe end/);
     const c = chat('visitor', {app: true});
     c.app.setAgentPresence(false,undefined,false);
     assert.equal(c.app.chatTitle, '客服离线，可留言');
@@ -1230,4 +1236,90 @@ test('manual reception belongs to the selected visitor, alerts never activate it
     assert.equal(app.manualActive,false);
     app.currentGuest='first';
     assert.equal(app.manualActive,true);
+});
+
+test('inline banner and custom avatar fallback handle connection recovery and non-public avatars cleanly',()=>{
+    const c = chat('visitor', {app:true});
+    assert.equal(c.app.inlineBanner, null);
+    c.app.loadFailed = true;
+    assert.equal(c.app.inlineBanner.retry, true);
+    c.app.retryConnection();
+    assert.equal(c.app.loadFailed, false);
+    assert.ok(c.history());
+
+    c.app.chatTitle = '会话已结束';
+    c.app.socketClosed = true;
+    assert.equal(c.app.inlineBanner.retry, false);
+
+    assert.equal(c.app.hasCustomAgentAvatar({avator:'/static/images/4.jpg'}), false);
+    assert.equal(c.app.hasCustomAgentAvatar({avator:'/static/avatars/agent.png', avatarBroken:false}), true);
+    assert.equal(c.app.hasCustomAgentAvatar({avator:'/static/avatars/agent.png', avatarBroken:true}), false);
+});
+
+test('smart quick replies extract quoted diagnostic choices and respect existing drafts',()=>{
+    const c = chat('visitor', {app:true});
+    c.app.sendDisabled = false;
+    c.receive(101, '这边只处理隈影相关的问题。');
+    assert.deepEqual(Array.from(c.app.quickReplies), []);
+
+    c.receive(102, '先别连续点连接。现在是卡在“连接中/切换线路中”，还是提示“节点暂无可用地址/连接配置无效”？');
+    assert.deepEqual(Array.from(c.app.quickReplies, item=>item.label), ['连接中/切换线路中', '节点暂无可用地址/连接配置无效']);
+
+    c.app.messageContent = '我在5G网络下';
+    c.app.pickQuickReply(c.app.quickReplies[0]);
+    assert.equal(c.requests.length, 0);
+    assert.equal(c.app.messageContent, '我在5G网络下，连接中/切换线路中');
+
+    c.app.messageContent = '';
+    c.app.pickQuickReply(c.app.quickReplies[1]);
+    assert.equal(c.requests.length, 1);
+    assert.equal(c.requests[0].url, '/2/message');
+    assert.equal(c.requests[0].data.content, '节点暂无可用地址/连接配置无效');
+    finish(c.requests[0], {code:200, result:{message_id:103}});
+    assert.deepEqual(Array.from(c.app.quickReplies), [], 'quick replies disappear once visitor answers');
+});
+
+test('contextual quick replies cover disconnect checks and screenshot requests',()=>{
+    const c = chat('visitor', {app:true});
+    c.app.sendDisabled = false;
+    let pickerClicks = 0;
+    c.app.$refs.imagePicker = {click(){pickerClicks++;}};
+    c.receive(110, '那先别换了。断开隈影后，网页能打开吗？');
+    assert.deepEqual(Array.from(c.app.quickReplies, item=>item.label), ['断开后网页正常', '断开后也打不开']);
+    c.receive(111, '麻烦把当前的报错提示截图发一下？');
+    assert.equal(c.app.quickReplies[0].action, 'image');
+    c.app.pickQuickReply(c.app.quickReplies[0]);
+    assert.equal(pickerClicks, 1);
+});
+
+test('human reception mode keeps FAQ accessible with platform-matched inline answers without posting FAQ auto-replies',()=>{
+    const c = chat('visitor', {app:true});
+    c.app.faqQuestions = [
+        {id:'renew_membership', category:'会员', question:'会员如何续费？', answer:'通用续费说明', apple_answer:'Apple 订阅管理', android_answer:'Android 重新选购'},
+    ];
+    c.app.getAppSession();
+    finish(c.requests[0], {code:200, support_platform:'ios', result:{visitor_id:'a', to_id:'qa-agent'}});
+    c.requests.length = 0;
+    c.app.aiMode = 'human';
+    c.app.onFaqSelect(c.app.faqQuestions[0]);
+    assert.equal(c.app.activeFaqId, 'renew_membership');
+    assert.equal(c.app.faqAnswerFor(c.app.faqQuestions[0]), 'Apple 订阅管理');
+    assert.equal(c.requests.length, 0);
+    c.app.supportPlatform = 'android';
+    assert.equal(c.app.faqAnswerFor(c.app.faqQuestions[0]), 'Android 重新选购');
+    c.app.onFaqSelect(c.app.faqQuestions[0]);
+    assert.equal(c.app.activeFaqId, '');
+});
+
+test('formatSupportContent highlights App UI paths, structures numbered steps and escapes XSS payloads',()=>{
+    const helpers = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../static/js/functions.js'), 'utf8') + '; ({formatSupportContent})', {
+        document: {}, window: {location:{origin:'http://localhost'}},
+    });
+    const rendered = helpers.formatSupportContent('1. 检查网络。\n2. 在「节点」切换线路，再到「会员」点「恢复购买」。');
+    assert.match(rendered, /class="chat-step".*<span class="chat-step-num">1<\/span>/);
+    assert.match(rendered, /<span class="chat-ui-tag">「节点」<\/span>/);
+    assert.match(rendered, /<span class="chat-ui-tag">「恢复购买」<\/span>/);
+    const xss = helpers.formatSupportContent('1. 「<img src=x onerror=alert(1)>」\n<script>alert(2)</script>');
+    assert.doesNotMatch(xss, /<script|<img/i);
+    assert.match(xss, /&lt;script&gt;/);
 });

@@ -173,6 +173,9 @@ func SendMessageV2(c *gin.Context) {
 			}
 		} else {
 			ws.KefuMessage(visitorInfo.VisitorId, faqReply.Content, kefuInfo, faqReply.ID, "")
+			if cfg := models.AI(); cfg != nil && cfg.Enabled && visitorInfo.AIState().Mode != "human" {
+				ws.ScheduleRisk(visitorInfo.VisitorId, cfg)
+			}
 		}
 	}
 	result := gin.H{"message_id": messageID}

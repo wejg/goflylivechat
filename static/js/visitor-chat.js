@@ -15,6 +15,9 @@ new Vue({
         faqInitialized:false,
         faqReplyPending:false,
         faqWaitingRow:{},
+        activeFaqId:'',
+        supportPlatform:'',
+        copiedMessageKey:'',
         topics:['连接问题','速度慢','购买与支付','其他问题'],
         topicHint:'',
         messageSaved:false,
@@ -48,7 +51,7 @@ new Vue({
         visibleMessageId:0,
         messages:{
             page:1,
-            pagesize:5,
+            pagesize:15,
             list:[],
         },
     },
@@ -56,6 +59,53 @@ new Vue({
         supportStatus(){
             if(this.socketClosed || this.sessionFailed) return this.chatTitle;
             return this.aiMode==='ai' ? '客服在线' : this.chatTitle;
+        },
+        inlineBanner(){
+            if(this.sessionFailed){
+                return {type:'error',text:'客服会话已失效，请返回上一页重新进入',retry:false,actionText:''};
+            }
+            if(this.loadFailed){
+                return {type:'error',text:'连接或消息加载失败，请检查网络后重试',retry:true,actionText:'重新加载'};
+            }
+            if(this.socketClosed){
+                const ended=/已结束|已关闭/.test(this.chatTitle || '');
+                return {type:'warning',text:this.chatTitle || '当前连接已断开',retry:!ended,actionText:'重新连接'};
+            }
+            return null;
+        },
+        quickReplies(){
+            if(this.sessionFailed || this.socketClosed || this.faqReplyPending || !this.visibleMessages.length) return [];
+            const last=this.visibleMessages[this.visibleMessages.length-1];
+            if(!last || !last.is_kefu || this.isNotice(last) || last.imageOnly) return [];
+            const text=this.plainMessageText(last).trim();
+            if(!text || text==='这边只处理隈影相关的问题。' || /^(?:img|attachment)\[/.test(text)) return [];
+            const isPrompt=/[？?]|还是|或者|哪(?:种|个|条|款|一步)|什么(?:情况|提示|设备|系统|网络)|卡在/.test(text);
+            const quoted=[];
+            const seen=new Set();
+            const pattern=/“([^”\n]{2,28})”|"([^"\n]{2,28})"/g;
+            let match;
+            while((match=pattern.exec(text))!==null){
+                const option=String(match[1] || match[2] || '').trim();
+                if(!option || seen.has(option) || /https?:\/\/|\[已隐藏\]/.test(option)) continue;
+                seen.add(option);
+                quoted.push({label:option,text:option});
+                if(quoted.length>=4) break;
+            }
+            if(isPrompt && quoted.length) return quoted;
+            if(!isPrompt) return [];
+            if(/断开.*(?:网页|网络|上网|能打开)/.test(text)){
+                return [{label:'断开后网页正常',text:'断开后网页可以正常打开'},{label:'断开后也打不开',text:'断开后网页也打不开'}];
+            }
+            if(/(?:什么|哪款|哪种|用的).*(?:设备|手机|系统)|苹果还是安卓|iOS.*Android/i.test(text)){
+                return [{label:'iPhone / iOS',text:'用的是 iPhone'},{label:'安卓手机',text:'用的是安卓手机'},{label:'电脑端',text:'用的是电脑端'}];
+            }
+            if(/Wi-?Fi.*(?:流量|移动数据)|(?:什么|哪种)网络/i.test(text)){
+                return [{label:'使用 Wi-Fi',text:'当前用的是 Wi-Fi'},{label:'使用移动数据',text:'当前用的是手机流量'}];
+            }
+            if(/截图|报错画面|报错提示发/.test(text)){
+                return [{label:'发送报错截图',action:'image'}];
+            }
+            return [];
         },
         composerStatus(){
             if(this.aiMode==='ai') return '';
@@ -75,6 +125,103 @@ new Vue({
         toggleFaq(){
             this.faqInitialized=true;
             this.faqExpanded=!this.faqExpanded;
+            if(!this.faqExpanded) this.activeFaqId='';
+        },
+        effectivePlatform(){
+            if(this.supportPlatform) return this.supportPlatform;
+            const ua=(typeof navigator!=='undefined' && navigator.userAgent) || '';
+            if(/iPhone|iPad|iPod/i.test(ua)) return 'ios';
+            if(/Android/i.test(ua)) return 'android';
+            if(/Macintosh/i.test(ua)) return 'macos';
+            return '';
+        },
+        faqAnswerFor(entry){
+            if(!entry) return '';
+            const platform=this.effectivePlatform();
+            let raw=entry.answer || '';
+            if((platform==='ios' || platform==='macos') && entry.apple_answer) raw=entry.apple_answer;
+            else if(platform==='android' && entry.android_answer) raw=entry.android_answer;
+            return this.renderBubbleContent(raw,true);
+        },
+        onFaqSelect(entry){
+            if(!entry) return;
+            if(this.aiMode==='human'){
+                this.activeFaqId=this.activeFaqId===entry.id ? '' : entry.id;
+                return;
+            }
+            this.activeFaqId='';
+            this.askFaq(entry.id);
+        },
+        renderBubbleContent(raw,isAgent){
+            if(isAgent && typeof formatSupportContent==='function') return formatSupportContent(raw);
+            return replaceContent(raw);
+        },
+        plainMessageText(item){
+            if(!item) return '';
+            if(typeof item.rawContent==='string') return item.rawContent;
+            return String(item.content || '').replace(/<br\s*\/?>/gi,'\n').replace(/<\/div>\s*<div[^>]*>/gi,'\n').replace(/<[^>]*>/g,'');
+        },
+        hasCustomAgentAvatar(item){
+            return !!(item && item.avator && String(item.avator).indexOf('/static/avatars/')===0 && !item.avatarBroken);
+        },
+        isLatestAgentReply(item){
+            const list=this.visibleMessages;
+            return !!(list.length && list[list.length-1]===item && item.is_kefu && !this.isNotice(item));
+        },
+        canCopyMessage(item){
+            if(!item || !item.is_kefu || this.isNotice(item) || item.imageOnly) return false;
+            const plain=this.plainMessageText(item).trim();
+            return plain.length>=18 && !/^(?:img|attachment)\[/.test(plain);
+        },
+        messageCopyKey(item){
+            return String((item && (item.id || item.time)) || '');
+        },
+        copyMessage(item){
+            const plain=this.plainMessageText(item).trim();
+            if(!plain) return;
+            const done=()=>{
+                clearTimeout(this._copyTimer);
+                this.copiedMessageKey=this.messageCopyKey(item);
+                this._copyTimer=setTimeout(()=>{this.copiedMessageKey='';},1800);
+            };
+            if(typeof navigator!=='undefined' && navigator.clipboard && typeof navigator.clipboard.writeText==='function'){
+                navigator.clipboard.writeText(plain).then(done).catch(()=>{if(typeof copyText==='function' && copyText(plain)) done();});
+                return;
+            }
+            if(typeof copyText==='function' && copyText(plain)) done();
+        },
+        pickQuickReply(option){
+            if(!option || this.sessionFailed || this.socketClosed) return;
+            if(option.action==='image'){this.uploadImg();return;}
+            if(this.sendDisabled || (this.attachment && this.attachment.uploading)) return;
+            const value=String(option.text || option.label || '').trim();
+            if(!value) return;
+            if(this.messageContent.trim()){
+                const sep=/[\s，,。：:；;]$/.test(this.messageContent) ? '' : '，';
+                this.messageContent=(this.messageContent+sep+value).slice(0,1000);
+                this.$nextTick(()=>{if(this.$refs.composer) this.$refs.composer.focus();});
+                return;
+            }
+            if(this.sendMessage(this.outgoingMessage(value,false)) && this.faqMode){
+                this.$refs.composer.blur();
+            }
+        },
+        retryConnection(){
+            if(this.sessionFailed) return;
+            this.loadFailed=false;
+            this.socketClosed=false;
+            if(!this.visitor || !this.visitor.visitor_id){
+                if(APP_CHAT_ENABLED && typeof fetch==='function'){
+                    window.chatSession=fetch('/visitor/session',{method:'GET',credentials:'same-origin'})
+                        .then(r=>r.ok ? r.json() : {code:r.status}).catch(()=>({code:0}));
+                }
+                this.getUserInfo();
+                return;
+            }
+            this.sendDisabled=false;
+            this.chatTitle='正在重新连接…';
+            this.getHistoryMessage();
+            this.initConn();
         },
         showWarning({message}){
             clearTimeout(this._warningTimer);
@@ -256,9 +403,10 @@ new Vue({
             if(this.faqMode && msg.auto_reply_type==='offline') return false;
             if(msg.message_id && this.msgList.some(message=>message.id==msg.message_id)) return false;
             const content={
-                avator:msg.avator,name:msg.name,content:replaceContent(msg.content),
+                avator:msg.avator,name:msg.name,rawContent:String(msg.content || ''),
+                content:this.renderBubbleContent(msg.content,true),
                 imageOnly:this.isImageContent(msg.content),is_kefu:true,time:msg.time,
-                id:msg.message_id,auto_reply_type:msg.auto_reply_type || '',
+                id:msg.message_id,auto_reply_type:msg.auto_reply_type || '',avatarBroken:false,
             };
             if(this.listAtBottom && !this.hasNewer){
                 if(fromSocket) this.newerCursor=Math.max(this.newerCursor || 0,content.id || 0);
@@ -382,6 +530,7 @@ new Vue({
                     return;
                 }
                 this.visitor=res.result;
+                if(typeof res.support_platform==='string') this.supportPlatform=res.support_platform;
                 KEFU_ID=this.visitor.to_id;
                 this.sendDisabled=false;
                 if(this.faqMode) this.historyReady=true;
@@ -475,8 +624,10 @@ new Vue({
         },
         ...ChatWindow.historyMethods,
         formatHistoryItem(item){
-            item.imageOnly=this.isImageContent(item.content);
-            item.content=replaceContent(item.content);
+            item.rawContent=String(item.content || '');
+            item.imageOnly=this.isImageContent(item.rawContent);
+            item.avatarBroken=false;
+            item.content=this.renderBubbleContent(item.rawContent,item.is_kefu);
         },
         onListPosition(position){
             this.listAtBottom=position.bottom;
@@ -688,9 +839,10 @@ new Vue({
             window.visualViewport.addEventListener('scroll',this.syncViewport);
         }
     },
-    beforeDestroy:function(){
+        beforeDestroy:function(){
         clearTimeout(this._faqReplyTimer);
         clearTimeout(this._warningTimer);
+        clearTimeout(this._copyTimer);
         clearFlashTitle();
         document.body.removeEventListener('click',this.pageClick);
         window.removeEventListener('focus',this.resumeConnection);
